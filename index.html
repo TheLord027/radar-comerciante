@@ -583,6 +583,12 @@ class Mapa {
         }
       }
       if (this.caixas.some(c => sobrepoe(c, a.x, ym, a.w, a.h))) continue;
+      // cargas de 1 casa só aparecem nas primeiras fileiras do comerciante: uma de 1 casa mais para baixo é
+      // uma casa vazia ou o arrasto (bug que criava um quadradinho em cima de outra carga)
+      if (a.cols === 1 && a.rows === 1 && this.caixas.length >= 4) {
+        const topo = Math.min(...this.caixas.map(c => c.y)), p = this.p || a.w;
+        if (ym > topo + 1.6 * p) continue;
+      }
       const c = {x: a.x, y: ym, w: a.w, h: a.h, cols: a.cols, rows: a.rows, tipo: null, preco: null, itens: null, tent: 0};
       this.caixas.push(c); novas.push(c);
     }
@@ -1369,8 +1375,11 @@ function achou(r, ev = null) {
     registrarErro(`SOM NÃO BATE COM A CARGA: som ${r.sid} (nota ${Math.round(r.nota * 100)}) · carga lida: ${ctx.tipo != null ? TIPOS[ctx.tipo] : "?"} ${ctx.preco || "?"} ${ctx.tam ? ctx.tam.join("x") : "?"}`);
     if (ev && ev.clip) salvarArquivo(`erro_${new Date().toTimeString().slice(0, 8).replace(/:/g, "")}_som${r.sid}.wav`, wav(ev.clip), true);
   }
-  if (cx) {
-    cx.itens = res.lista.slice(0, 4); cx.som = r.sid;
+  // a carga já tem um item achado com som mais forte: um som diferente e mais fraco depois (de outra carga, ruído)
+  // não apaga o que já estava certo
+  const manter = cx && cx.som != null && cx.som !== r.sid && cx.nota != null && r.nota < cx.nota && cx.itens && cx.itens.length && res.lista.length;
+  if (cx && !manter) {
+    cx.itens = res.lista.slice(0, 4); cx.som = r.sid; cx.nota = r.nota;
     const rr = resumo(res.lista);
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
     Visao.marcar(cx);
@@ -1517,6 +1526,8 @@ const Visao = (() => {
     const sem = (mouse && agora - mouse.t < 2500) ? [mouse.x, mouse.y] : mapa.semente();
     if (sem) r = Grade.mapearGrade(img, Math.round(sem[0]), Math.round(sem[1]), bal);
     if (!r || r.caixas.filter(Grade.tamOk).length < 3) r = Grade.procurarGrade(img, bal);
+    // casa vermelha = o jogo mostrando "não cabe aqui" enquanto você arrasta: não é carga nova
+    if (r) r.caixas = r.caixas.filter(c => !vermelha(id, c, 0.4));
     mapa.atualizar(r ? mesclarCor(id, r.caixas, r.p) : [], r ? r.p : 64);
     if (!mapa.visivel) { ant = null; if (status !== "Procurando o Comerciante na tela...") setStatus("Procurando o Comerciante na tela..."); return; }
     resolverHover();
@@ -1540,7 +1551,7 @@ const Visao = (() => {
     vis.forEach(([c], k) => {
       const lv = nvs[k]; if (lv == null || lv < med - 5 || lv > med + 25) return;
       (c.hist ||= []).push(lv); if (c.hist.length > 40) c.hist.shift();
-      const h = [...c.hist].sort((a, b) => a - b); c.base = h[Math.floor(h.length * 0.3)];
+      const h = [...c.hist].sort((a, b) => a - b); c.base = Math.min(h[Math.floor(h.length * 0.3)], med + 4);   // mouse em cima desde o começo: o nível dela não pode virar o 'normal'
     });
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar

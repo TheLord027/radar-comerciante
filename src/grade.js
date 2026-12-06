@@ -295,6 +295,12 @@ class Mapa {
         }
       }
       if (this.caixas.some(c => sobrepoe(c, a.x, ym, a.w, a.h))) continue;
+      // cargas de 1 casa só aparecem nas primeiras fileiras do comerciante: uma de 1 casa mais para baixo é
+      // uma casa vazia ou o arrasto (bug que criava um quadradinho em cima de outra carga)
+      if (a.cols === 1 && a.rows === 1 && this.caixas.length >= 4) {
+        const topo = Math.min(...this.caixas.map(c => c.y)), p = this.p || a.w;
+        if (ym > topo + 1.6 * p) continue;
+      }
       const c = {x: a.x, y: ym, w: a.w, h: a.h, cols: a.cols, rows: a.rows, tipo: null, preco: null, itens: null, tent: 0};
       this.caixas.push(c); novas.push(c);
     }

@@ -132,6 +132,8 @@ const Visao = (() => {
     const sem = (mouse && agora - mouse.t < 2500) ? [mouse.x, mouse.y] : mapa.semente();
     if (sem) r = Grade.mapearGrade(img, Math.round(sem[0]), Math.round(sem[1]), bal);
     if (!r || r.caixas.filter(Grade.tamOk).length < 3) r = Grade.procurarGrade(img, bal);
+    // casa vermelha = o jogo mostrando "não cabe aqui" enquanto você arrasta: não é carga nova
+    if (r) r.caixas = r.caixas.filter(c => !vermelha(id, c, 0.4));
     mapa.atualizar(r ? mesclarCor(id, r.caixas, r.p) : [], r ? r.p : 64);
     if (!mapa.visivel) { ant = null; if (status !== "Procurando o Comerciante na tela...") setStatus("Procurando o Comerciante na tela..."); return; }
     resolverHover();
@@ -155,7 +157,7 @@ const Visao = (() => {
     vis.forEach(([c], k) => {
       const lv = nvs[k]; if (lv == null || lv < med - 5 || lv > med + 25) return;
       (c.hist ||= []).push(lv); if (c.hist.length > 40) c.hist.shift();
-      const h = [...c.hist].sort((a, b) => a - b); c.base = h[Math.floor(h.length * 0.3)];
+      const h = [...c.hist].sort((a, b) => a - b); c.base = Math.min(h[Math.floor(h.length * 0.3)], med + 4);   // mouse em cima desde o começo: o nível dela não pode virar o 'normal'
     });
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar

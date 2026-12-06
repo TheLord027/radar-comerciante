@@ -742,8 +742,11 @@ function achou(r, ev = null) {
     registrarErro(`SOM NÃO BATE COM A CARGA: som ${r.sid} (nota ${Math.round(r.nota * 100)}) · carga lida: ${ctx.tipo != null ? TIPOS[ctx.tipo] : "?"} ${ctx.preco || "?"} ${ctx.tam ? ctx.tam.join("x") : "?"}`);
     if (ev && ev.clip) salvarArquivo(`erro_${new Date().toTimeString().slice(0, 8).replace(/:/g, "")}_som${r.sid}.wav`, wav(ev.clip), true);
   }
-  if (cx) {
-    cx.itens = res.lista.slice(0, 4); cx.som = r.sid;
+  // a carga já tem um item achado com som mais forte: um som diferente e mais fraco depois (de outra carga, ruído)
+  // não apaga o que já estava certo
+  const manter = cx && cx.som != null && cx.som !== r.sid && cx.nota != null && r.nota < cx.nota && cx.itens && cx.itens.length && res.lista.length;
+  if (cx && !manter) {
+    cx.itens = res.lista.slice(0, 4); cx.som = r.sid; cx.nota = r.nota;
     const rr = resumo(res.lista);
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
     Visao.marcar(cx);
