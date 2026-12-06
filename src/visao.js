@@ -647,6 +647,7 @@ const Visao = (() => {
       doc.body.innerHTML = `<div class="row ptopo"><b>RADAR <span>do Comerciante</span></b><span><button class="btn" id="pdiag" title="Salva uma imagem e um relatório para mandar ao Claude">Diagnóstico</button> <button class="btn" id="plimpar" title="Apaga só o mapa do mercador">Limpar mapa</button></span></div><div id="pmapa"></div>`;
       doc.getElementById("plimpar").onclick = () => limparTudo();
       doc.getElementById("pdiag").onclick = () => diagnostico();
+      doc.addEventListener("keydown", e => atalho(e));
       doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#plvis")) limparVisita(); const b = e.target.closest("[data-conf]"); if (b) confirmar(b.dataset.conf, b.dataset.item); });
       pip.addEventListener("resize", () => desenhar(true));
       pip.addEventListener("pagehide", () => { pip = null; });
@@ -677,6 +678,9 @@ $("flutuante").onclick = () => Visao.abrirFlutuante();
 $("diag").onclick = () => Visao.diagnostico();
 $("limpar").onclick = limparTudo;
 $("limpar2").onclick = limparTudo;
+// atalho: tecla * do teclado numérico limpa o mapa (funciona com o site ou a janela flutuante em foco)
+function atalho(e) { if (e.code === "NumpadMultiply" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); limparTudo(); } }
+document.addEventListener("keydown", atalho);
 $("limparvis").onclick = () => Visao.limparVisita();
 $("visita1").addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-conf]"); if (b) Visao.confirmar(b.dataset.conf, b.dataset.item); });
 $("apagarhist").onclick = () => { if (confirm("Apagar todo o histórico de lucro e acertos?")) Visao.apagarHistorico(); };

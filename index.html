@@ -225,6 +225,8 @@ input{accent-color:#38c6f0}
     <input type="range" id="rigor" min="8" max="40" step="1">
     <div class="muted">Suba se aparecer item errado, desça se ele não reconhecer o som.</div>
     <label class="sm"><input type="checkbox" id="sem1x1"> Ignorar itens 1x1</label>
+    <label class="sm"><input type="checkbox" id="somverm"> Tocar um som baixo quando vier vermelho <button class="btn" id="testesom" style="padding:1px 8px;font-size:11px;margin-left:4px">testar</button></label>
+    <div class="muted" style="font-size:12px;margin-top:6px">Atalho: tecla <b>*</b> do teclado numérico = Limpar mapa (com o site ou a janela flutuante em foco).</div>
     <div style="margin-top:12px" class="row">
       <button class="btn" id="celular">Ver no celular</button>
       <button class="btn" id="limpar" title="Apaga só o mapa do mercador e o último resultado">Limpar mapa</button>
@@ -661,12 +663,12 @@ function resumo(l) {
 // ======================= estado =======================
 const S = {
   mapa: null, modo: null, tipo: null, preco: null, tam: null,
-  rigorFp: 0.12, sem1x1: true,
+  rigorFp: 0.12, sem1x1: true, somVerm: true,
   ultimo: null, hist: [],
 };
 try { const v = localStorage.getItem("radar-cfg2"), o = JSON.parse(v || localStorage.getItem("radar-cfg") || "{}"); if (!v) delete o.rigorFp; Object.assign(S, o); } catch (e) {}
 S.ultimo = null; S.hist = []; S.tam = null;
-function salvar() { try { localStorage.setItem("radar-cfg2", JSON.stringify({mapa:S.mapa,modo:S.modo,rigorFp:S.rigorFp,sem1x1:S.sem1x1})); } catch (e) {} }
+function salvar() { try { localStorage.setItem("radar-cfg2", JSON.stringify({mapa:S.mapa,modo:S.modo,rigorFp:S.rigorFp,sem1x1:S.sem1x1,somVerm:S.somVerm})); } catch (e) {} }
 if (!MAPAS[S.mapa]) S.mapa = "Farm";
 if (!MAPAS[S.mapa][S.modo]) S.modo = Object.keys(MAPAS[S.mapa])[0];
 const perfil = () => MAPAS[S.mapa][S.modo];
@@ -710,6 +712,21 @@ function mudouMapa() { salvar(); desenharMapas(); desenharCaixas(); atualizarPer
 $("tipo").onchange = e => { S.tipo = e.target.value ? +e.target.value : null; S.tam = null; desenharCaixas(); atualizarPermitidos(); mostrar(); };
 $("preco").onchange = e => { S.preco = e.target.value ? +e.target.value : null; S.tam = null; desenharCaixas(); atualizarPermitidos(); mostrar(); };
 $("rigor").oninput = e => { S.rigorFp = +e.target.value / 100; $("rigorv").textContent = e.target.value; salvar(); };
+// som baixo (dois toques curtos) quando o item provável é vermelho
+let audioBip = null;
+function bipVermelho() {
+  try {
+    audioBip ||= new (window.AudioContext || window.webkitAudioContext)();
+    const a = audioBip, t0 = a.currentTime + 0.02;
+    if (a.state === "suspended") a.resume();
+    for (const [k, f] of [[0, 880], [0.16, 1175]]) {
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t0 + k); g.gain.linearRampToValueAtTime(0.06, t0 + k + 0.02); g.gain.exponentialRampToValueAtTime(0.0005, t0 + k + 0.14);
+      o.connect(g).connect(a.destination); o.start(t0 + k); o.stop(t0 + k + 0.16);
+    }
+  } catch (e) {}
+}
 $("sem1x1").onchange = e => { S.sem1x1 = e.target.checked; salvar(); atualizarPermitidos(); mostrar(); };
 $("limpar").onclick = () => { S.ultimo = null; S.hist = []; mostrar(); enviarCelular(); };
 
@@ -1358,6 +1375,9 @@ function achou(r, ev = null) {
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
     Visao.marcar(cx);
   }
+  // vermelho: o item mais provável é vermelho, ou a chance de vermelho é de 25% ou mais
+  const rv = resumo(res.lista), topo = res.lista[0];
+  if (S.somVerm && !res.solto && ((topo && topo[0].rarity >= VERMELHO) || rv.red >= 0.25)) bipVermelho();
   setTimeout(() => Visao.desenhar(), 0);
   S.ultimo = res; S.hist.unshift(res); S.hist = S.hist.slice(0, 30);
   mostrar(); enviarCelular();
@@ -2012,6 +2032,7 @@ const Visao = (() => {
       doc.body.innerHTML = `<div class="row ptopo"><b>RADAR <span>do Comerciante</span></b><span><button class="btn" id="pdiag" title="Salva uma imagem e um relatório para mandar ao Claude">Diagnóstico</button> <button class="btn" id="plimpar" title="Apaga só o mapa do mercador">Limpar mapa</button></span></div><div id="pmapa"></div>`;
       doc.getElementById("plimpar").onclick = () => limparTudo();
       doc.getElementById("pdiag").onclick = () => diagnostico();
+      doc.addEventListener("keydown", e => atalho(e));
       doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#plvis")) limparVisita(); const b = e.target.closest("[data-conf]"); if (b) confirmar(b.dataset.conf, b.dataset.item); });
       pip.addEventListener("resize", () => desenhar(true));
       pip.addEventListener("pagehide", () => { pip = null; });
@@ -2042,6 +2063,9 @@ $("flutuante").onclick = () => Visao.abrirFlutuante();
 $("diag").onclick = () => Visao.diagnostico();
 $("limpar").onclick = limparTudo;
 $("limpar2").onclick = limparTudo;
+// atalho: tecla * do teclado numérico limpa o mapa (funciona com o site ou a janela flutuante em foco)
+function atalho(e) { if (e.code === "NumpadMultiply" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); limparTudo(); } }
+document.addEventListener("keydown", atalho);
 $("limparvis").onclick = () => Visao.limparVisita();
 $("visita1").addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-conf]"); if (b) Visao.confirmar(b.dataset.conf, b.dataset.item); });
 $("apagarhist").onclick = () => { if (confirm("Apagar todo o histórico de lucro e acertos?")) Visao.apagarHistorico(); };
@@ -2093,6 +2117,9 @@ function modoCelular(c) {
 // ======================= início =======================
 $("rigor").value = Math.round(S.rigorFp * 100); $("rigorv").textContent = $("rigor").value;
 $("sem1x1").checked = S.sem1x1;
+$("somverm").checked = S.somVerm;
+$("somverm").onchange = e => { S.somVerm = e.target.checked; salvar(); };
+$("testesom").onclick = e => { e.preventDefault(); bipVermelho(); };
 const mc = /#celular=([\w-]+)/.exec(location.hash);
 if (mc) modoCelular(mc[1]);
 else { desenharMapas(); desenharCaixas(); mostrar(); }
