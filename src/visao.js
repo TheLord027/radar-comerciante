@@ -1,0 +1,683 @@
+// ======================= visão: mapa do Comerciante a partir da imagem da janela =======================
+// Usa a imagem da janela compartilhada (a mesma do som). Acha o grid (grade.js), lê o balão da carga
+// com OCR (Tesseract, no navegador) e desenha uma cópia do grid aqui e na janela flutuante.
+const OCR_JS = (window.RADAR_OCR && RADAR_OCR.js) || "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const CURTO = {"Mystery Cargo":"Carga","Uncommon Mystery Cargo":"Carga","Rare Mystery Cargo":"Carga","Military Items":"Mil.","Uncommon Military Items":"Mil.",
+  "Computer Parts":"PC","Medical Supplies":"Med","Rare Medical Supplies":"Med","Collectibles":"Colec.","Uncommon Collectibles":"Colec.","Rare Collectibles":"Colec.",
+  "Electronics":"Eletr.","Instruments":"Instr.","Flammables":"Infl.","Building Materials":"Constr.","Energy Items":"Energ.","Tools":"Ferr.","Household Items":"Dom.","Paper":"Papel"};
+const TIPO_ID = {}; for (const t of DADOS.types) TIPO_ID[t.name] = t.id;
+const PRECOS = new Set(DADOS.pools.map(p => p.price));
+const APELIDOS = Object.assign({}, ...DADOS.types.map(t => ({[t.name]: t.name})), DADOS.apelidos);
+const normTxt = t => t.toLowerCase().normalize("NFKD").replace(/[^a-z]/g, "");
+function parecido(a, b) {
+  // 0..1 (1 - distância de edição / tamanho)
+  const m = a.length, n = b.length; if (!m || !n) return 0;
+  let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+function acharTipo(texto) {
+  // tipo de carga (nome em inglês do site) a partir do texto lido (português ou inglês, com erros de leitura)
+  const t = normTxt(texto); if (t.length < 5) return null;
+  let melhor = null, nota = 0, tam = 0;
+  for (const [ap, nome] of Object.entries(APELIDOS)) {
+    const n = normTxt(ap), r = parecido(t, n);
+    if (r > nota + 0.02 || (Math.abs(r - nota) <= 0.02 && n.length > tam)) { melhor = nome; nota = r; tam = n.length; }
+  }
+  return nota >= (t.length >= 15 ? 0.72 : 0.78) ? melhor : null;
+}
+const caixaExiste = (tipo, preco) => DADOS.pools.some(p => TIPOS[p.typeId] === tipo && p.price === preco);
+
+function usarCaixa(tipoNome, preco, tam = null) {
+  // escolhe a carga nas listas (como se a pessoa tivesse escolhido). tam = [colunas, linhas] da carga no grid
+  const id = tipoNome != null ? TIPO_ID[tipoNome] : null;
+  if (tipoNome != null && id == null) return;
+  const t = tam ? tam.join("x") : "", ta = S.tam ? S.tam.join("x") : "";
+  if (S.tipo === id && S.preco === preco && t === ta) return;
+  S.tipo = id; S.preco = preco; S.tam = tam;
+  desenharCaixas(); atualizarPermitidos(); mostrar();
+}
+// preço da carga quando só existe um possível (tipo + tamanho + mapa/modo): não precisa ler o balão
+function precoUnico(tipoNome, cols, rows) {
+  const id = TIPO_ID[tipoNome], pr = new Set();
+  for (const p of DADOS.pools) {
+    if (p.profile !== perfil() || p.typeId !== id) continue;
+    if (p.items.some(x => { const i = ITENS[x.id]; return i && cabeNoTamanho(i, cols, rows); })) pr.add(p.price);
+  }
+  return pr.size === 1 ? [...pr][0] : null;
+}
+
+const Visao = (() => {
+  const mapa = new Grade.Mapa();
+  let video = null, timer = null, cv = null, cx2 = null;
+  let worker = null, ocrCarregando = false, ocrOcupado = false, ocrFalhou = false;
+  let balao = null;          // {x0,y0,x1,y1,t} último balão lido (coordenadas da tela)
+  let mouse = null;          // posição estimada do mouse pelo balão
+  let hover = null;          // {c, t} carga com o mouse em cima
+  let pendente = null;       // balão lido cuja carga ainda não está no mapa
+  let pip = null;            // janela flutuante
+  let ultArrasto = 0;
+  let pedido = null;         // {c, quando, tent} ler o balão desta carga
+  let hoverRealce = 0;       // quando a carga em cima foi achada pelo realce (clareada)
+  let status = "";
+
+  function setStatus(t) { status = t; const el = $("mapast"); if (el) el.textContent = t; desenhar(); }
+
+  async function criarWorker() {
+    const op = {};
+    if (window.RADAR_OCR) { if (RADAR_OCR.worker) op.workerPath = RADAR_OCR.worker; if (RADAR_OCR.core) op.corePath = RADAR_OCR.core; if (RADAR_OCR.lang) op.langPath = RADAR_OCR.lang; }
+    return Tesseract.createWorker("por", 1, op);
+  }
+  // dois leitores: um só para o balão (rápido, área pequena) e outro para os nomes das cargas (grid inteiro)
+  let worker2 = null, ocr2Ocupado = false;
+  async function carregarOcr() {
+    if (worker || ocrCarregando || ocrFalhou) return;
+    ocrCarregando = true;
+    try {
+      if (!window.Tesseract) await new Promise((ok, erro) => { const s = document.createElement("script"); s.src = OCR_JS; s.onload = ok; s.onerror = erro; document.head.appendChild(s); });
+      worker = await criarWorker();
+      worker2 = await criarWorker();
+    } catch (e) {
+      ocrFalhou = true; console.warn("OCR não carregou", e);
+      setStatus("Não consegui carregar a leitura de texto (precisa de internet). O mapa funciona, mas escolha a carga nas listas.");
+    } finally { ocrCarregando = false; }
+  }
+
+  function iniciar(stream) {
+    const vt = stream.getVideoTracks()[0];
+    if (!vt) { setStatus("Sem imagem da janela: o mapa não funciona, mas o som sim."); return; }
+    video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.srcObject = new MediaStream([vt]);
+    video.play().catch(() => {});
+    cv = document.createElement("canvas"); cx2 = cv.getContext("2d", {willReadFrequently: true});
+    carregarOcr();
+    setStatus("Procurando o Comerciante na tela...");
+    timer = setInterval(ciclo, 150);
+  }
+  function parar() { clearInterval(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
+
+  let ocupadoCiclo = false;
+  function ciclo() {
+    if (ocupadoCiclo || !video || video.readyState < 2 || !video.videoWidth) return;
+    ocupadoCiclo = true;
+    try {
+      const w = video.videoWidth, h = video.videoHeight;
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      cx2.drawImage(video, 0, 0, w, h);
+      processar(cv);
+    } finally { ocupadoCiclo = false; }
+  }
+
+  function cinza(id) {
+    const d = id.data, n = id.width * id.height, g = new Uint8Array(n);
+    for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = (d[j] * 299 + d[j + 1] * 587 + d[j + 2] * 114) / 1000;
+    return {w: id.width, h: id.height, d: g};
+  }
+
+  let ant = null, ultLabels = 0, regMudou = null, ultTroca = 0, tempoQuadro = 0, ultRz = null;
+  // diário para o botão Diagnóstico
+  const DIARIO = [];
+  function anotar(t) { DIARIO.push(new Date().toTimeString().slice(0, 8) + "." + String(Date.now() % 1000).padStart(3, "0") + " " + t); if (DIARIO.length > 200) DIARIO.shift(); }
+  // um quadro da janela do jogo (canvas)
+  function processar(src) {
+    const id = src.getContext("2d", {willReadFrequently: true}).getImageData(0, 0, src.width, src.height);
+    const img = cinza(id), agora = performance.now();
+    const bal = balao && agora - balao.t < 1500 ? balao : null;
+    let r = null;
+    Grade.pEsperado = 64 * img.h / 1080;
+    const sem = (mouse && agora - mouse.t < 2500) ? [mouse.x, mouse.y] : mapa.semente();
+    if (sem) r = Grade.mapearGrade(img, Math.round(sem[0]), Math.round(sem[1]), bal);
+    if (!r || r.caixas.filter(Grade.tamOk).length < 3) r = Grade.procurarGrade(img, bal);
+    mapa.atualizar(r ? mesclarCor(id, r.caixas, r.p) : [], r ? r.p : 64);
+    if (!mapa.visivel) { ant = null; if (status !== "Procurando o Comerciante na tela...") setStatus("Procurando o Comerciante na tela..."); return; }
+    resolverHover();
+    // carga com o mouse em cima: o jogo clareia o fundo dela. Achar isso é instantâneo (não precisa de OCR)
+    const vis = mapa.caixas.map(c => [c, mapa.naTela(c)]).filter(([, b]) => b.y >= 0 && b.y + b.h <= img.h);
+    // cargas reveladas pela dica do jogo (fundo laranja): guarda a foto e o nível novo delas
+    // (precisa ficar laranja por ~0,6 s: o vermelho de "não cabe aqui" ao arrastar e o botão Comprar não contam)
+    for (const [c, b] of vis) {
+      const lar = laranja(id, b);
+      c.lar = lar ? (c.lar || 0) + 1 : 0; c.nlar = lar ? 0 : (c.nlar || 0) + 1;
+      if (!c.revelada && c.lar >= 4) { c.revelada = true; c.base = null; c.foto = foto(src, b); mapa.versao++; anotar(`revelada ${c.cols}x${c.rows} @${c.x},${c.y}`); }
+      else if (c.revelada && c.nlar >= 8) { c.revelada = false; c.foto = null; c.base = null; mapa.versao++; anotar(`deixou de ser revelada @${c.x},${c.y}`); }
+    }
+    // cada carga é comparada com ela mesma (o nível normal dela), assim as laranjas não parecem "com o mouse em cima"
+    // carga vermelha = o jogo mostrando "não cabe aqui" durante o arrasto: não conta como mouse em cima
+    const rz = Grade.realce(img, vis.map(([c, b]) => vermelha(id, b) || (c.lar && !c.revelada) ? {x: b.x, y: b.y, w: 0, h: 0} : b), vis.map(([c]) => c.base));
+    // nível normal de cada carga: um valor baixo (30%) das últimas leituras. Leituras muito escuras (balão, arrasto
+    // por cima) não contam, senão a carga fica parecendo "clara" para sempre
+    const nvs = vis.map(([, b]) => Grade.nivelCaixa(img, b)), ok = nvs.filter(v => v != null).sort((a, b) => a - b);
+    const med = ok.length ? ok[ok.length >> 1] : 0;
+    vis.forEach(([c], k) => {
+      const lv = nvs[k]; if (lv == null || lv < med - 5 || lv > med + 25) return;
+      (c.hist ||= []).push(lv); if (c.hist.length > 40) c.hist.shift();
+      const h = [...c.hist].sort((a, b) => a - b); c.base = h[Math.floor(h.length * 0.3)];
+    });
+    ultRz = rz;
+    // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
+    const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));
+    if (arrastando) { ultArrasto = agora; if (hover) hover.t = agora; }
+    if (rz && rz.i >= 0 && agora - ultArrasto > 400) trocarHover(vis[rz.i][0], agora);
+    const area = areaGrid(img.w, img.h);
+    // o balão aparece de repente: acha onde a imagem mudou e lê só ali
+    const mud = mudanca(img, area);
+    if (mud) regMudou = {...mud, t: agora};
+    // balão da carga em cima (pedido ao trocar de carga): lê só em volta dela
+    if (worker2 && !ocr2Ocupado && pedido && agora >= pedido.quando) {
+      const c = pedido.c, b = mapa.naTela(c), p = mapa.p || 64;
+      if (caixaAtual() !== c || c.conf || pedido.tent >= 4) pedido = null;
+      else {
+        pedido.tent++; pedido.quando = agora + 350; regMudou = null;
+        lerRegiao(worker2, src, {x0: b.x - 0.4 * p, y0: b.y - 0.2 * p, x1: b.x + b.w + 4.6 * p, y1: b.y + b.h + 1.8 * p}, false);
+      }
+    }
+    const hvc = caixaAtual();
+    if (hvc && hoverRealce && hvc.conf) regMudou = null;   // já sabe tudo desta carga
+    if (worker2 && !ocr2Ocupado && regMudou && agora - regMudou.t < 1500) {
+      const p = mapa.p || 64, m = regMudou; regMudou = null;
+      lerRegiao(worker2, src, {x0: m.x0 - 0.8 * p, y0: m.y0 - 0.6 * p, x1: m.x1 + 0.6 * p, y1: m.y1 + 0.6 * p}, false);
+    }
+    // nomes das cargas: grid inteiro, de vez em quando (só se ainda faltar nome)
+    const faltam = mapa.caixas.some(c => (!c.tipo || !/^(Uncommon|Rare)/.test(c.tipo)) && c.tent < 6);
+    // não lê o grid inteiro logo depois de trocar de carga: deixa o computador livre para ler o balão
+    if (worker && !ocrOcupado && !pedido && agora - ultTroca > 2500 && (faltam || agora - ultLabels > 8000) && agora - ultLabels > 1500) {
+      ultLabels = agora;
+      lerRegiao(worker, src, area, true);
+    }
+    tempoQuadro = tempoQuadro * 0.8 + (performance.now() - agora) * 0.2;
+    desenhar();
+  }
+
+  // fundo laranja escuro da carga revelada? Olha só a faixa perto da borda (no meio fica a foto do item).
+  // Laranja = R > G > B com G/R entre 0,45 e 0,85 e não muito claro. O vermelho de arrastar tem G/R baixo; o botão Comprar é claro demais.
+  function laranja(id, b) {
+    const d = id.data, W = id.width, H = id.height, m = Math.max(6, Math.round(Math.min(b.w, b.h) * 0.08)), f = Math.max(3, Math.round(Math.min(b.w, b.h) * 0.06));
+    let ok = 0, n = 0;
+    const ver = (x, y) => {
+      x = Math.round(x); y = Math.round(y); if (y < 0 || y >= H || x < 0 || x >= W) return;
+      const o = (y * W + x) * 4, r = d[o], g = d[o + 1], bb = d[o + 2]; n++;
+      if (r >= 35 && r <= 170 && g < r && bb < g && g / r >= 0.45 && g / r <= 0.85 && bb / r <= 0.45) ok++;
+    };
+    for (let t = 0.1; t <= 0.9; t += 0.1) {
+      ver(b.x + b.w * t, b.y + m + f); ver(b.x + b.w * t, b.y + b.h - m);
+      ver(b.x + m, b.y + b.h * t); ver(b.x + b.w - m, b.y + b.h * t);
+    }
+    return n >= 20 && ok / n >= 0.6;
+  }
+  // cor de fundo de uma carga: "roxo", "azul", "dourado", "vermelho" ou null (cinza normal)
+  function corDe(id, b) {
+    const d = id.data, W = id.width, H = id.height; let R = 0, G = 0, B = 0, n = 0;
+    for (let ty = 0.2; ty <= 0.85; ty += 0.13) for (let tx = 0.12; tx <= 0.88; tx += 0.12) {
+      const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) continue;
+      const o = (y * W + x) * 4; R += d[o]; G += d[o + 1]; B += d[o + 2]; n++;
+    }
+    if (n < 8) return null; R /= n; G /= n; B /= n;
+    if (B > G + 8 && R > G + 3 && B >= R - 4) return "roxo";
+    if (B > R + 10 && B > G + 4) return "azul";
+    if (R > G + 18 && R > B + 18 && G < R * 0.55) return "vermelho";
+    if (R > B + 14 && G > B + 6) return "dourado";
+    return null;
+  }
+  // cargas coloridas (reveladas pela dica: roxa, azul, dourada, vermelha) mostram as linhas das casas por dentro
+  // e eram lidas como vários pedaços. Junta os pedaços vizinhos da mesma cor numa carga só (se der um tamanho válido
+  // e a cor continuar assim por alguns quadros: o vermelho de "não cabe" ao arrastar some logo)
+  const corVista = new Map();
+  function mesclarCor(id, cs, p) {
+    const cor = cs.map(c => corDe(id, c));
+    const pai = cs.map((_, i) => i), raiz = i => pai[i] === i ? i : (pai[i] = raiz(pai[i]));
+    const enc = (a, b) => a.x <= b.x + b.w + 4 && b.x <= a.x + a.w + 4 && a.y <= b.y + b.h + 4 && b.y <= a.y + a.h + 4 &&
+      (Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 8 || Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 8);
+    for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) if (cor[i] && cor[i] === cor[j] && enc(cs[i], cs[j])) pai[raiz(i)] = raiz(j);
+    const grupos = new Map(); cs.forEach((_, i) => { const r = raiz(i); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(i); });
+    const out = [], agora = performance.now();
+    // casas da carga colorida que a grade não achou (cor escura encostada em casa vazia preta: sem linha clara)
+    const coberta = (x, y) => cs.some(c => x > c.x - 4 && x < c.x + c.w + 4 && y > c.y - 4 && y < c.y + c.h + 4);
+    for (const g of grupos.values()) {
+      const c0 = cor[g[0]], extra = [];
+      if (c0) {
+        const fila = []; g.forEach(i => { const c = cs[i]; for (let a = 0; a < c.cols; a++) for (let b = 0; b < c.rows; b++) fila.push([c.x + a * p, c.y + b * p]); });
+        const vistos = new Set(fila.map(([x, y]) => Math.round(x / 8) + "," + Math.round(y / 8)));
+        while (fila.length && extra.length < 6) {
+          const [x, y] = fila.shift();
+          for (const [dx, dy] of [[p, 0], [-p, 0], [0, p], [0, -p]]) {
+            const nx = x + dx, ny = y + dy, k = Math.round(nx / 8) + "," + Math.round(ny / 8);
+            if (vistos.has(k)) continue; vistos.add(k);
+            if (coberta(nx + p / 2, ny + p / 2)) continue;
+            const cel = {x: Math.round(nx), y: Math.round(ny), w: Math.round(p), h: Math.round(p), cols: 1, rows: 1};
+            if (corDe(id, cel) === c0) { extra.push(cel); fila.push([nx, ny]); }
+          }
+        }
+      }
+      if (g.length + extra.length < 2) { out.push(cs[g[0]]); continue; }
+      const todos = [...g.map(i => cs[i]), ...extra];
+      const x0 = Math.min(...todos.map(c => c.x)), y0 = Math.min(...todos.map(c => c.y)), x1 = Math.max(...todos.map(c => c.x + c.w)), y1 = Math.max(...todos.map(c => c.y + c.h));
+      const cols = Math.round((x1 - x0) / p), rows = Math.round((y1 - y0) / p);
+      const area = todos.reduce((s, c) => s + c.cols * c.rows, 0);
+      const m = {x: x0, y: y0, w: x1 - x0, h: y1 - y0, cols, rows, mesclada: true, cor: cor[g[0]]};
+      const k = `${x0},${y0},${cols}x${rows}`, v = corVista.get(k);
+      const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
+      corVista.set(k, {n: v && agora - v.t < 1500 ? v.n : 1, t: agora});
+      if (area === cols * rows && Grade.tamOk(m) && firme) { out.push(m); anotar(`carga ${m.cor} ${cols}x${rows} juntada (${g.length} pedaços + ${extra.length} casas)`); }
+      else g.forEach(i => out.push(cs[i]));
+    }
+    if (corVista.size > 50) for (const [k, v] of corVista) if (agora - v.t > 5000) corVista.delete(k);
+    return out;
+  }
+  function vermelha(id, b, min = 0.5) {
+    const d = id.data, W = id.width, H = id.height;
+    let ok = 0, n = 0;
+    for (let ty = 0.3; ty <= 0.9; ty += 0.15) for (let tx = 0.15; tx <= 0.85; tx += 0.14) {
+      const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) continue;
+      const o = (y * W + x) * 4; n++; if (d[o] >= 45 && d[o] > 2 * d[o + 1] && d[o] > 2 * d[o + 2]) ok++;
+    }
+    return n >= 10 && ok / n >= min;
+  }
+  function foto(src, b) {
+    try {
+      const s = Math.min(1, 140 / b.w), c = document.createElement("canvas");
+      c.width = Math.round(b.w * s); c.height = Math.round(b.h * s);
+      c.getContext("2d").drawImage(src, b.x, b.y, b.w, b.h, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.75);
+    } catch (e) { return null; }
+  }
+
+  function areaGrid(W, H) {
+    const vis = mapa.caixas.map(c => mapa.naTela(c)).filter(b => b.y + b.h > 0 && b.y < H);
+    if (!vis.length) return null;
+    const p = mapa.p || 64;
+    return {x0: Math.max(0, Math.min(...vis.map(b => b.x)) - 10), y0: Math.max(0, Math.min(...vis.map(b => b.y)) - 10),
+            x1: Math.min(W, Math.max(...vis.map(b => b.x + b.w)) + 4 * p), y1: Math.min(H, Math.max(...vis.map(b => b.y + b.h)) + 2 * p)};
+  }
+
+  // retângulo onde a imagem mudou desde o quadro anterior (o balão que apareceu), ou null
+  function mudanca(img, area) {
+    if (!area) return null;
+    const P = 4, x0 = Math.floor(area.x0 / P), y0 = Math.floor(area.y0 / P), x1 = Math.floor(area.x1 / P), y1 = Math.floor(area.y1 / P);
+    const w = x1 - x0, h = y1 - y0, atual = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) atual[y * w + x] = img.d[(y0 + y) * P * img.w + (x0 + x) * P];
+    const velho = ant && ant.w === w && ant.h === h && ant.x0 === x0 && ant.y0 === y0 ? ant : null;
+    ant = {d: atual, w, h, x0, y0};
+    if (!velho) return null;
+    let n = 0, mx0 = 1e9, my0 = 1e9, mx1 = -1, my1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (Math.abs(atual[i] - velho.d[i]) > 30) { n++; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y; }
+    }
+    if (n < 30) return null;
+    const p = mapa.p || 64, bw = (mx1 - mx0) * P, bh = (my1 - my0) * P;
+    if (bw > 12 * p || bh > 7 * p) return null;   // mudou demais (rolagem, troca de tela)
+    return {x0: (x0 + mx0) * P, y0: (y0 + my0) * P, x1: (x0 + mx1 + 1) * P, y1: (y0 + my1 + 1) * P};
+  }
+
+  async function lerRegiao(wk, src, reg, comNomes) {
+    const p = mapa.p || 64;
+    const x0 = Math.max(0, Math.round(reg.x0)), y0 = Math.max(0, Math.round(reg.y0));
+    const x1 = Math.min(src.width, Math.round(reg.x1)), y1 = Math.min(src.height, Math.round(reg.y1));
+    if (x1 - x0 < 20 || y1 - y0 < 12) return;
+    const esc = Math.max(1, Math.min(2, 96 / p));
+    const c = document.createElement("canvas");
+    c.width = Math.round((x1 - x0) * esc); c.height = Math.round((y1 - y0) * esc);
+    const oc = c.getContext("2d"); oc.imageSmoothingQuality = "high";
+    oc.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+    if (comNomes) ocrOcupado = true; else ocr2Ocupado = true;
+    try {
+      const t0 = performance.now();
+      const res = await wk.recognize(c, {}, {blocks: true, text: false});
+      anotar(`OCR ${comNomes ? "grid" : "balão"} ${c.width}x${c.height}: ${Math.round(performance.now() - t0)} ms`);
+      const pal = [];
+      for (const b of res.data.blocks || []) for (const pg of b.paragraphs) for (const l of pg.lines) for (const wd of l.words) {
+        const t = wd.text.trim(); if (!t) continue;
+        pal.push({t, x0: x0 + wd.bbox.x0 / esc, y0: y0 + wd.bbox.y0 / esc, x1: x0 + wd.bbox.x1 / esc, y1: y0 + wd.bbox.y1 / esc});
+      }
+      interpretar(pal, p, comNomes);
+    } catch (e) { console.warn(e); }
+    finally { if (comNomes) ocrOcupado = false; else ocr2Ocupado = false; }
+  }
+
+  function interpretar(pal, p, comNomes = true) {
+    window.__ultPal = pal;
+    const agora = performance.now();
+    // 1) balão: âncora na palavra "Adicionar"/"Carrinho"
+    const ancora = pal.find(w => /adicion|carrin|carrinh/i.test(w.t));
+    let rBal = null;
+    if (ancora) {
+      const lh = ancora.y1 - ancora.y0 || p * 0.25;
+      const esq = ancora.x0 - 2.2 * lh, dir = Math.max(...pal.filter(w => Math.abs((w.y0 + w.y1) / 2 - (ancora.y0 + ancora.y1) / 2) < lh * 0.6 && w.x0 >= ancora.x0 - 5 && w.x0 < ancora.x1 + lh * 4).map(w => w.x1), ancora.x1);
+      const naFaixa = w => (w.x0 + w.x1) / 2 >= esq - 4 && (w.x0 + w.x1) / 2 <= dir + 4;
+      const acima = pal.filter(w => naFaixa(w) && w.y1 <= ancora.y0 + 2 && w.y1 >= ancora.y0 - 4.5 * lh);
+      const precoW = acima.filter(w => /\d/.test(w.t)).sort((a, b) => b.y1 - a.y1);
+      let preco = null, py = null;
+      for (const w of precoW) {
+        const linha = acima.filter(v => Math.abs((v.y0 + v.y1) / 2 - (w.y0 + w.y1) / 2) < lh * 0.6 && /\d/.test(v.t));
+        const dig = linha.map(v => v.t).join("").replace(/[oO]/g, "0").replace(/\D/g, "");
+        for (let k = 0; k < dig.length && preco == null; k++) { const v = +dig.slice(k); if (PRECOS.has(v)) preco = v; }
+        if (preco != null) { py = w.y0; break; }
+      }
+      let tipo = null, ty = null;
+      if (py != null) {
+        const linhaTipo = acima.filter(w => w.y1 <= py + 2 && w.y0 >= py - 3 * lh && !/\d/.test(w.t)).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+        // pode ter 1 ou 2 linhas de nome
+        for (let k = 0; k < linhaTipo.length && !tipo; k++) {
+          const tx = linhaTipo.slice(k).map(w => w.t).join(" ");
+          const t = acharTipo(tx);
+          if (t && caixaExiste(t, preco)) { tipo = t; ty = linhaTipo[k].y0; }
+        }
+      }
+      const topo = ty != null ? ty : (py != null ? py - 1.6 * lh : ancora.y0 - 3 * lh);
+      mouse = {x: esq - 0.12 * p, y: topo - 0.2 * p, t: agora};
+      rBal = {x0: mouse.x - 0.05 * p, y0: mouse.y - 0.05 * p, x1: dir + 0.4 * p, y1: ancora.y1 + 0.35 * p, t: agora};
+      balao = rBal;
+      pendente = {x: mouse.x, y: mouse.y, tipo, preco, t: agora};
+      const ok = resolverHover();
+      if (!ok && tipo && preco != null && !(hoverRealce && agora - hoverRealce < 1500)) usarCaixa(tipo, preco);
+    }
+    // 2) nome escrito no alto de cada carga
+    if (comNomes) for (const c of mapa.caixas) {
+      if ((c.tipo && /^(Uncommon|Rare)/.test(c.tipo)) || c.tent >= 6) continue;
+      const b = mapa.naTela(c);
+      const lim = b.y + Math.min(b.h, p * 0.95);
+      const dentro = pal.filter(w => {
+        const mx = (w.x0 + w.x1) / 2, my = (w.y0 + w.y1) / 2;
+        if (rBal && mx >= rBal.x0 && mx <= rBal.x1 && my >= rBal.y0 && my <= rBal.y1) return false;
+        return mx >= b.x && mx < b.x + b.w && my >= b.y && my < lim;
+      }).sort((a, b2) => Math.round(a.y0 / 8) - Math.round(b2.y0 / 8) || a.x0 - b2.x0);
+      if (!dentro.length) continue;
+      c.tent++;
+      const t = acharTipo(dentro.map(w => w.t).join(" "));
+      // só troca se for a primeira leitura ou uma versão mais específica ("Uncommon Mystery Cargo" no lugar de "Mystery Cargo")
+      if (t && !c.conf && (!c.tipo || (t !== c.tipo && t.endsWith(c.tipo)))) { c.tipo = t; c.preco = null; mapa.versao++; if (c === caixaAtual()) aplicar(c); }
+    }
+    desenhar();
+  }
+
+  // liga o balão lido à carga embaixo do mouse (a carga pode ainda não estar no mapa)
+  function resolverHover() {
+    if (!pendente || performance.now() - pendente.t > 12000) return false;
+    const p = mapa.p || 64, agora = performance.now();
+    const c = mapa.caixaNaTela(pendente.x, pendente.y) || mapa.caixaNaTela(pendente.x - 0.15 * p, pendente.y - 0.1 * p);
+    if (!c) return false;
+    if (pendente.tipo) c.tipo = pendente.tipo;
+    if (pendente.preco != null && c.tipo) c.preco = pendente.preco;
+    if (pendente.tipo && pendente.preco != null) c.conf = true;   // confirmado pelo balão
+    pendente = null;
+    mapa.versao++;
+    // se o realce já mostra outra carga, este balão é antigo: só guarda os dados na carga dele
+    const recente = hoverRealce && agora - hoverRealce < 1500;
+    if (!recente || (hover && hover.c === c)) { hover = {c, t: agora}; registrar(c, agora); aplicar(c); }
+    return true;
+  }
+  function trocarHover(c, agora) {
+    hoverRealce = agora; registrar(c, agora);
+    if (hover && hover.c === c) { hover.t = agora; return; }
+    hover = {c, t: agora}; ultTroca = agora;
+    anotar(`troca -> carga ${c.cols}x${c.rows} @${c.x},${c.y} tipo=${c.tipo || "?"} preco=${c.preco || "?"} conf=${!!c.conf}`);
+    if (c.tipo && c.preco == null) { const pu = precoUnico(c.tipo, c.cols, c.rows); if (pu != null) c.preco = pu; }
+    aplicar(c);
+    if (!c.conf) pedido = {c, quando: agora + 200, tent: 0};   // o balão aparece logo depois
+    mapa.versao++;
+  }
+  // a carga em cima vira a carga escolhida (tipo, preço e tamanho)
+  function aplicar(c) {
+    if (c.tipo && c.preco == null) { const pu = precoUnico(c.tipo, c.cols, c.rows); if (pu != null) c.preco = pu; }
+    usarCaixa(c.tipo || null, c.tipo ? c.preco : null, [c.cols, c.rows]);
+  }
+  // histórico de qual carga estava com o mouse em cima (para o som, que chega um pouco depois)
+  const HIST = [];
+  function caixaEm(t) {
+    for (let k = HIST.length - 1; k >= 0; k--) if (HIST[k].t <= t) return t - HIST[k].fim < 12000 ? HIST[k].c : null;
+    return HIST.length && HIST[0].t - t < 400 ? HIST[0].c : null;
+  }
+  function registrar(c, t) {
+    const u = HIST[HIST.length - 1];
+    if (u && u.c === c) { u.fim = t; return; }
+    HIST.push({c, t, fim: t}); if (HIST.length > 60) HIST.shift();
+  }
+  function caixaAtual() { return hover && performance.now() - hover.t < 12000 ? hover.c : null; }
+  function marcar(c) { mapa.ultima = c; mapa.versao++; desenhar(); }
+  function limpar() { mapa.limpar(); hover = null; HIST.length = 0; desenhar(true); }
+  function limparVisita() { VISITA.length = 0; mapa.versao++; desenhar(true); }
+
+  // ---------- resumo da visita e melhor carga ----------
+  // cada carga identificada entra aqui (fica até o Limpar, mesmo se a carga sair do mapa)
+  const VISITA = [];
+  function anotarVisita(c, info) {
+    let e = VISITA.find(v => v.c === c);
+    const novo = {c, hora: Date.now(), ...info};
+    if (e) Object.assign(e, novo); else { e = {id: Date.now() + "-" + Math.floor(Math.random() * 1e6), ...novo}; VISITA.push(e); }
+    salvarLucro(e);
+    mapa.versao++;
+  }
+
+  // ---------- confirmar o item que saiu + histórico de lucro ----------
+  // cada carga identificada vira um registro guardado no navegador (fica mesmo fechando o site).
+  // Quando você confirma o item que saiu, o registro ganha o valor real e se o site acertou.
+  const CH_LUCRO = "radar-lucro";
+  let LUCRO = [];
+  try { LUCRO = JSON.parse(localStorage.getItem(CH_LUCRO) || "[]"); } catch (e) { LUCRO = []; }
+  function gravarLucro() {
+    const lim = Date.now() - 60 * 864e5; LUCRO = LUCRO.filter(r => r.t >= lim).slice(-3000);
+    try { localStorage.setItem(CH_LUCRO, JSON.stringify(LUCRO)); } catch (e) {}
+  }
+  function salvarLucro(v) {
+    if (!v.top) return;   // sem item identificado não entra no lucro
+    let r = LUCRO.find(x => x.id === v.id);
+    if (!r) { r = {id: v.id, t: v.hora}; LUCRO.push(r); }
+    Object.assign(r, {preco: v.preco || 0, ev: v.ev, som: v.som, prev: v.top[0].id});
+    if (v.real !== undefined) Object.assign(r, {item: v.real, certo: v.certo, valor: v.valorReal});
+    gravarLucro();
+  }
+  function confirmar(id, itemId) {
+    const v = VISITA.find(x => x.id === id); if (!v) return;
+    if (itemId === "abrir") { v.abrir = !v.abrir; }
+    else {
+      const it = itemId === "outro" ? null : ITENS[itemId];
+      v.real = it ? it.id : "outro"; v.valorReal = it ? it.referencePrice || 0 : null;
+      v.certo = !!(it && v.top && it.id === v.top[0].id); v.abrir = false;
+      salvarLucro(v);
+      if (!v.certo && typeof registrarErro === "function")
+        registrarErro(`ITEM ERRADO: som ${v.som} · o site disse ${v.top ? nomeItem(v.top[0]) : "?"} · saiu ${it ? nomeItem(it) : "outro item (não estava na lista)"}`);
+    }
+    mapa.versao++; desenhar(true);
+  }
+  function apagarHistorico() { LUCRO = []; gravarLucro(); desenhar(true); }
+  function somaLucro(rs) {
+    const s = {n: rs.length, gasto: 0, ev: 0, conf: 0, certos: 0, real: 0, gastoReal: 0};
+    for (const r of rs) {
+      s.gasto += r.preco || 0; s.ev += r.ev || 0;
+      if (r.certo !== undefined) { s.conf++; if (r.certo) s.certos++; if (r.valor != null) { s.real += r.valor; s.gastoReal += r.preco || 0; } }
+    }
+    return s;
+  }
+  const sinal = v => `<b style="color:${v >= 0 ? "#5fd16a" : "#e5534b"}">${v >= 0 ? "+" : "−"}${kfmt(Math.abs(v))}</b>`;
+  function historicoHtml() {
+    if (!LUCRO.length) return `<div class="empty">Cada carga identificada fica salva aqui com a data. Aqui aparece quanto você gastou e ganhou no dia e na semana.</div>`;
+    const ini = new Date(); ini.setHours(0, 0, 0, 0);
+    const hoje = somaLucro(LUCRO.filter(r => r.t >= ini.getTime())), sem = somaLucro(LUCRO.filter(r => r.t >= ini.getTime() - 6 * 864e5)), tudo = somaLucro(LUCRO);
+    const bloco = (tit, s) => `<div><span>${tit}</span><b>${sinal(s.ev - s.gasto)}</b><span>${s.n} carga${s.n === 1 ? "" : "s"} · gasto ${kfmt(s.gasto)}</span>${s.conf ? `<span>real (confirmadas): ${sinal(s.real - s.gastoReal)}</span>` : ""}</div>`;
+    let h = `<div class="hist-k">${bloco("Hoje", hoje)}${bloco("Últimos 7 dias", sem)}<div><span>Acertos do site</span><b>${tudo.conf ? Math.round(tudo.certos / tudo.conf * 100) + "%" : "–"}</b><span>${tudo.certos} de ${tudo.conf} confirmadas</span></div></div>`;
+    h += `<table class="vis"><tr><th>Dia</th><th class="n">Cargas</th><th class="n">Gasto</th><th class="n">Lucro esperado</th><th class="n">Lucro real</th></tr>`;
+    for (let k = 0; k < 7; k++) {
+      const a = ini.getTime() - k * 864e5, s = somaLucro(LUCRO.filter(r => r.t >= a && r.t < a + 864e5));
+      if (!s.n) continue;
+      const dia = k === 0 ? "Hoje" : k === 1 ? "Ontem" : new Date(a).toLocaleDateString("pt-BR", {weekday: "short", day: "2-digit", month: "2-digit"});
+      h += `<tr><td>${dia}</td><td class="n">${s.n}</td><td class="n">${kfmt(s.gasto)}</td><td class="n">${sinal(s.ev - s.gasto)}</td><td class="n">${s.conf ? sinal(s.real - s.gastoReal) + ` <span class="muted">(${s.conf})</span>` : "–"}</td></tr>`;
+    }
+    return h + `</table><div class="muted" style="margin-top:6px;font-size:12px">Lucro esperado = valor esperado das cargas menos o preço. Lucro real = só as cargas em que você confirmou o item que saiu.</div>`;
+  }
+  // retorno = valor esperado ÷ preço. Sem preço lido, usa só o valor esperado
+  const retorno = v => v.preco ? v.ev / v.preco : null;
+  function ordenada() {
+    return [...VISITA].sort((a, b) => {
+      const ra = retorno(a), rb = retorno(b);
+      if (ra != null && rb != null) return rb - ra;
+      if (ra != null) return -1; if (rb != null) return 1;
+      return b.ev - a.ev;
+    });
+  }
+  function melhor() {
+    const l = ordenada().filter(v => v.top && mapa.caixas.includes(v.c));
+    return l.length >= 2 ? l[0].c : null;
+  }
+  const kfmt = v => v >= 1e6 ? (v / 1e6).toFixed(1).replace(".", ",") + "M" : v >= 1000 ? Math.round(v / 1000) + "K" : Math.round(v);
+  function confHtml(v) {
+    if (!v.top) return "";
+    if (v.real === undefined) return `<button class="conf" data-conf="${v.id}" data-item="abrir" title="Clique depois de abrir a carga e escolha o item que saiu">${v.abrir ? "▲" : "Confirmar"}</button>`;
+    const it = v.real !== "outro" && ITENS[v.real];
+    return `<span class="${v.certo ? "ok" : "err"}" title="${it ? nomeItem(it) : "outro item"}">${v.certo ? "✓ acertou" : "✗ errou"}</span> <button class="conf" data-conf="${v.id}" data-item="abrir" title="Mudar">✎</button>`;
+  }
+  function visitaHtml(curto) {
+    if (!VISITA.length) return curto ? "" : `<div class="empty">As cargas identificadas aparecem aqui, da que mais vale a pena para a que menos vale.</div>`;
+    const l = ordenada(), mc = melhor();
+    let h = `<table class="vis"><tr><th>Item</th>${curto ? "" : "<th>Carga</th>"}<th class="n">Valor</th><th class="n">Preço</th><th class="n">Retorno</th><th class="n">Verm.</th><th class="n">Saiu?</th></tr>`;
+    for (const v of l) {
+      const r = retorno(v), i = v.top && v.top[0];
+      const nome = i ? `${i.iconUrl ? `<img src="${i.iconUrl}" alt="">` : ""}${nomeItem(i)}${curto ? "" : ` <span class="muted">${pct(v.top[1])}</span>`}` : `<span class="muted">não identificado (som ${v.som})</span>`;
+      const carga = `${v.tipo ? nomeTipo(v.tipo) : "Carga"}${v.tam ? " " + v.tam.join("x") : ""}`;
+      h += `<tr class="${v.c === mc ? "melhor" : ""}"><td>${v.c === mc ? "★ " : ""}${nome}</td>${curto ? "" : `<td>${carga}</td>`}<td class="n">${kfmt(v.ev)}</td><td class="n">${v.preco ? kfmt(v.preco) : "?"}</td>` +
+        `<td class="n ${r == null || !v.top ? "" : r >= 1 ? "pos" : "neg"}">${r == null || !v.top ? "–" : Math.round(r * 100) + "%"}</td><td class="n" style="color:var(--r6)">${pct(v.red)}</td><td class="n">${confHtml(v)}</td></tr>`;
+      if (v.abrir && v.top) h += `<tr class="esc"><td colspan="${curto ? 6 : 7}"><div class="muted" style="font-size:11px;margin-bottom:3px">Qual item saiu desta carga?</div><div class="escs">` +
+        (v.cand || [v.top[0].id]).map(id => ITENS[id]).filter(Boolean).map(i => `<button data-conf="${v.id}" data-item="${i.id}">${i.iconUrl ? `<img src="${i.iconUrl}" alt="">` : ""}${nomeItem(i)}</button>`).join("") +
+        `<button data-conf="${v.id}" data-item="outro">Outro item</button><button data-conf="${v.id}" data-item="abrir">Cancelar</button></div></td></tr>`;
+    }
+    h += `</table>`;
+    const comPreco = l.filter(v => v.preco && v.top), ev = comPreco.reduce((s, v) => s + v.ev, 0), pr = comPreco.reduce((s, v) => s + v.preco, 0);
+    const lucro = ev - pr;
+    h += `<div class="vis-tot"><span>${l.length} carga${l.length > 1 ? "s" : ""}</span>${pr ? `<span>valor total <b>${kfmt(ev)}</b></span><span>preço total <b>${kfmt(pr)}</b></span><span>lucro esperado <b class="${lucro >= 0 ? "pos" : "neg"}" style="color:${lucro >= 0 ? "#5fd16a" : "#e5534b"}">${lucro >= 0 ? "+" : "−"}${kfmt(Math.abs(lucro))}</b></span>` : ""}</div>`;
+    return h;
+  }
+
+  // ---------- desenho ----------
+  function htmlMapa(largura) {
+    // o mapa fica na tela mesmo com o Comerciante fechado; só o botão Limpar apaga
+    if (!mapa.caixas.length) return `<div class="mapa-vazio">${status || "Abra o Comerciante no jogo."}</div>`;
+    const cs = mapa.caixas;
+    const x0 = Math.min(...cs.map(c => c.x)), y0 = Math.min(...cs.map(c => c.y));
+    const W = Math.max(...cs.map(c => c.x + c.w)) - x0, H = Math.max(...cs.map(c => c.y + c.h)) - y0;
+    const s = Math.min(largura / W, 1.2);
+    const hv = caixaAtual(), mc = melhor();
+    let h = `<div class="mapa" style="width:${Math.round(W * s)}px;height:${Math.round(H * s)}px">`;
+    for (const c of cs) {
+      const cls = ["cx"];
+      if (c.tipo && /^Uncommon/.test(c.tipo)) cls.push("inc");
+      if (c.tipo && /^Rare/.test(c.tipo)) cls.push("rara");
+      if (c.itens) cls.push("tem");
+      if (c === hv) cls.push("hover");
+      if (c === mapa.ultima) cls.push("ult");
+      if (c === mc) cls.push("melhor");
+      h += `<div class="${cls.join(" ")}" style="left:${Math.round((c.x - x0) * s)}px;top:${Math.round((c.y - y0) * s)}px;width:${Math.round(c.w * s)}px;height:${Math.round(c.h * s)}px">`;
+      if (c === mc) h += `<div class="tag-m">★ MELHOR</div>`;
+      const vv = c.itens && c.itens.length ? VISITA.find(x => x.c === c) : null, rt = vv ? retorno(vv) : null;
+      if (rt != null) h += `<div class="ret">${Math.round(rt * 100)}%</div>`;
+      if (c.itens && !c.itens.length) {
+        h += `<div class="nm2">${c.tipo ? CURTO[c.tipo] || "" : ""}</div><div class="semitem">som ${c.som}<br>?</div>`;
+      } else if (c.itens && c.itens.length) {
+        const n = c.itens.length, ar = c.w / c.h;
+        let cols = 1; while (cols < n && (cols / Math.ceil(n / cols)) < ar) cols++;
+        h += `<div class="its" style="grid-template-columns:repeat(${cols},1fr)">` + c.itens.map(([i, p]) =>
+          `<div style="--rc:${RAR_COR[i.rarity] || "#999"}">${i.iconUrl ? `<img src="${i.iconUrl}" alt="" onerror="this.outerHTML='<span>${nomeItem(i).slice(0, 12).replace(/'/g, "")}</span>'">` : `<span>${nomeItem(i).slice(0, 12)}</span>`}<b>${Math.round(p * 100)}%</b><i></i></div>`).join("") + `</div>`;
+      } else if (c.foto) {
+        h += `<img class="foto" src="${c.foto}" alt="">`;   // revelada pela dica: mostra o que o jogo mostra
+      } else {
+        h += `<div class="nm2">${c.tipo ? CURTO[c.tipo] || "" : ""}</div>`;
+        if (c.preco) h += `<div class="pr">${c.preco >= 1000 ? (c.preco / 1000) + "K" : c.preco}</div>`;
+      }
+      h += `</div>`;
+    }
+    return h + `</div>`;
+  }
+  function resumoHtml() {
+    const u = S.ultimo; if (!u) return "";
+    const r = resumo(u.lista), top = u.lista[0];
+    return `<div style="margin-top:8px;font-size:13px">${top ? `<b>${nomeItem(top[0])}</b> ${pct(top[1])}` : "sem item"} · vermelho <b style="color:var(--r6)">${pct(r.red)}</b>${u.preco ? ` · retorno <b>${Math.round(r.ev / u.preco * 100)}%</b>` : ""}</div>`;
+  }
+  // painel de etapas: 1 Vendedor, 2 Arrastar, 3 Som, 4 Item
+  function etapaAtual() {
+    const u = S.ultimo;
+    if (u && Date.now() - u.hora < 6000) return 4;
+    if (!video || !mapa.caixas.length || !mapa.visivel) return 1;
+    return caixaAtual() ? 3 : 2;
+  }
+  function painelHtml() {
+    const e = etapaAtual(), u = S.ultimo;
+    const nomes = ["Vendedor", "Arrastar", "Som", "Item"];
+    let tit, sub = "";
+    if (e === 1) { tit = video ? "Procurando o Comerciante..." : "Clique em Ouvir o jogo"; sub = video ? "Abra o Comerciante no jogo" : "e escolha a janela do jogo"; }
+    else if (e === 2) { tit = "Passe o mouse numa carga"; sub = "Depois é só arrastar"; }
+    else if (e === 3) { const c = caixaAtual(); tit = "Arraste a carga"; sub = "Ouvindo o som" + (c && c.tipo ? ` · ${nomeTipo(c.tipo)}${c.preco ? " " + (c.preco >= 1000 ? c.preco / 1000 + "K" : c.preco) : ""}` : ""); }
+    else { const top = u.lista[0], r = resumo(u.lista); tit = top ? `${nomeItem(top[0])} ${pct(top[1])}` : `Som ${u.som}`; sub = `vermelho ${pct(r.red)}${u.preco ? ` · retorno ${Math.round(r.ev / u.preco * 100)}%` : ""} · passe na próxima carga`; }
+    return `<div class="etp e${e}"><div class="etp-passos">${nomes.map((n, k) => `<span class="${k + 1 < e ? "ok" : k + 1 === e ? "on" : ""}"><i>${k + 1 < e ? "✓" : k + 1}</i>${n}</span>`).join("")}</div>
+      <div class="etp-tit">${e === 3 ? '<span class="onda"><b></b><b></b><b></b><b></b></span>' : ""}${tit}</div><div class="etp-sub">${sub}</div>${e === 3 ? '<div class="etp-barra"><b></b></div>' : ""}</div>
+      <div class="etp-leg"><span>GRID ${mapa.caixas.length ? "SALVO" : "—"}</span><span><i style="background:#5fd16a"></i>incomum <i style="background:#5aa9ff"></i>rara</span></div>`;
+  }
+  let ultVer = -1, ultHover = null, ultUlt = null;
+  function desenhar(forcar) {
+    const hv = caixaAtual();
+    const chave = mapa.versao + "|" + mapa.visivel + "|" + status + "|" + (S.ultimo && S.ultimo.hora) + "|" + etapaAtual();
+    if (!forcar && chave === ultVer && hv === ultHover) return;
+    ultVer = chave; ultHover = hv;
+    const el = $("mapa1");
+    if (el) el.innerHTML = htmlMapa(Math.min(el.clientWidth || 600, 640));
+    const ev = $("visita1"); if (ev) ev.innerHTML = visitaHtml(false);
+    const eh = $("hist1"); if (eh) eh.innerHTML = historicoHtml();
+    if (pip && !pip.closed) {
+      const d = pip.document.getElementById("pmapa");
+      const vh = visitaHtml(true);
+      d.innerHTML = painelHtml() + htmlMapa(pip.innerWidth - 20) + (vh ? `<div class="pvis"><div class="row"><h3>RESUMO DA VISITA</h3><button class="btn" id="plvis">Limpar resumo</button></div>${vh}</div>` : "");
+    }
+  }
+
+  async function abrirFlutuante() {
+    try {
+      if (pip && !pip.closed) { pip.focus(); return; }
+      if ("documentPictureInPicture" in window) {
+        pip = await documentPictureInPicture.requestWindow({width: 380, height: 520});
+      } else {
+        pip = window.open("", "radar-mapa", "width=380,height=540");
+        if (!pip) return;
+        pip.document.write("<!doctype html><html><head><meta charset=utf-8></head><body></body></html>"); pip.document.close();
+      }
+      const doc = pip.document;
+      doc.title = "Mapa do Comerciante";
+      for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
+      doc.documentElement.classList.add("pip");
+      doc.body.innerHTML = `<div class="row ptopo"><b>RADAR <span>do Comerciante</span></b><span><button class="btn" id="pdiag" title="Salva uma imagem e um relatório para mandar ao Claude">Diagnóstico</button> <button class="btn" id="plimpar" title="Apaga só o mapa do mercador">Limpar mapa</button></span></div><div id="pmapa"></div>`;
+      doc.getElementById("plimpar").onclick = () => limparTudo();
+      doc.getElementById("pdiag").onclick = () => diagnostico();
+      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#plvis")) limparVisita(); const b = e.target.closest("[data-conf]"); if (b) confirmar(b.dataset.conf, b.dataset.item); });
+      pip.addEventListener("resize", () => desenhar(true));
+      pip.addEventListener("pagehide", () => { pip = null; });
+      desenhar(true);
+    } catch (e) { setStatus("Não consegui abrir a janela flutuante: " + (e.message || e)); }
+  }
+
+  // imagem do quadro atual + relatório (para mandar ao Claude)
+  function diagnostico() {
+    const hh = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+    const baixar = (url, nome) => { const a = document.createElement("a"); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); };
+    const hv = caixaAtual();
+    const txt = [`quadro ${cv ? cv.width + "x" + cv.height : "-"} · ${Math.round(tempoQuadro)} ms por quadro · célula ${mapa.p} · visível ${mapa.visivel} · rolagem ${mapa.desloc}`,
+      `OCR carregado: ${!!worker} ${!!worker2} falhou: ${ocrFalhou}`,
+      `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
+      `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
+      "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y - mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      "", ...DIARIO].join("\n");
+    salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
+    if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");
+    if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
+  }
+
+  return {__rz: () => ultRz, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+})();
+function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
+$("flutuante").onclick = () => Visao.abrirFlutuante();
+$("diag").onclick = () => Visao.diagnostico();
+$("limpar").onclick = limparTudo;
+$("limpar2").onclick = limparTudo;
+$("limparvis").onclick = () => Visao.limparVisita();
+$("visita1").addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-conf]"); if (b) Visao.confirmar(b.dataset.conf, b.dataset.item); });
+$("apagarhist").onclick = () => { if (confirm("Apagar todo o histórico de lucro e acertos?")) Visao.apagarHistorico(); };
+setTimeout(() => Visao.desenhar(true), 0);
