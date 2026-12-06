@@ -678,8 +678,8 @@ $("flutuante").onclick = () => Visao.abrirFlutuante();
 $("diag").onclick = () => Visao.diagnostico();
 $("limpar").onclick = limparTudo;
 $("limpar2").onclick = limparTudo;
-// atalho: tecla * do teclado numérico abre a janela flutuante (funciona com o site em foco)
-function atalho(e) { if (e.code === "NumpadMultiply" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); Visao.abrirFlutuante(); } }
+// atalho: tecla / do teclado numérico abre a janela flutuante (funciona com o site em foco)
+function atalho(e) { if (e.code === "NumpadDivide" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); Visao.abrirFlutuante(); } }
 document.addEventListener("keydown", atalho);
 $("limparvis").onclick = () => Visao.limparVisita();
 $("visita1").addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-conf]"); if (b) Visao.confirmar(b.dataset.conf, b.dataset.item); });

@@ -226,7 +226,7 @@ input{accent-color:#38c6f0}
     <div class="muted">Suba se aparecer item errado, desça se ele não reconhecer o som.</div>
     <label class="sm"><input type="checkbox" id="sem1x1"> Ignorar itens 1x1</label>
     <label class="sm"><input type="checkbox" id="somverm"> Tocar um som baixo quando vier vermelho <button class="btn" id="testesom" style="padding:1px 8px;font-size:11px;margin-left:4px">testar</button></label>
-    <div class="muted" style="font-size:12px;margin-top:6px">Atalho: tecla <b>*</b> do teclado numérico = abrir a janela flutuante (com o site em foco).</div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Atalho: tecla <b>/</b> do teclado numérico = abrir a janela flutuante (com o site em foco).</div>
     <div style="margin-top:12px" class="row">
       <button class="btn" id="celular">Ver no celular</button>
       <button class="btn" id="limpar" title="Apaga só o mapa do mercador e o último resultado">Limpar mapa</button>
@@ -2063,8 +2063,8 @@ $("flutuante").onclick = () => Visao.abrirFlutuante();
 $("diag").onclick = () => Visao.diagnostico();
 $("limpar").onclick = limparTudo;
 $("limpar2").onclick = limparTudo;
-// atalho: tecla * do teclado numérico abre a janela flutuante (funciona com o site em foco)
-function atalho(e) { if (e.code === "NumpadMultiply" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); Visao.abrirFlutuante(); } }
+// atalho: tecla / do teclado numérico abre a janela flutuante (funciona com o site em foco)
+function atalho(e) { if (e.code === "NumpadDivide" && !e.repeat && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) { e.preventDefault(); Visao.abrirFlutuante(); } }
 document.addEventListener("keydown", atalho);
 $("limparvis").onclick = () => Visao.limparVisita();
 $("visita1").addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-conf]"); if (b) Visao.confirmar(b.dataset.conf, b.dataset.item); });
