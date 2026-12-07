@@ -254,7 +254,7 @@ class Mapa {
   semente() {
     if (!this.caixas.length) return null;
     const c = this.caixas[Math.floor(this.caixas.length / 2)];
-    return [c.x + c.w / 2, c.y - this.desloc + c.h / 2];
+    return [c.x + c.w / 2, c.y + this.desloc + c.h / 2];
   }
   atualizar(achadas, p) {
     achadas = (achadas || []).filter(tamOk);
@@ -276,8 +276,19 @@ class Mapa {
         if (Math.abs(c.x - a.x) <= 3 && Math.abs(c.w - a.w) <= 3 && Math.abs(c.h - a.h) <= 3) { const d = a.y - c.y; votos.set(d, (votos.get(d) || 0) + 1); }
       let mais = 0;
       if (votos.size) {
-        mais = Math.max(...votos.values());
-        desloc = [...votos].filter(([, v]) => v === mais).map(([d]) => d).sort((a, b) => Math.abs(a - this.desloc) - Math.abs(b - this.desloc))[0];
+        // votos com 1-3 px de diferença são o mesmo deslocamento (a imagem treme um pouco). Sem juntar, o voto
+        // certo se dividia e uma fileira repetida (cargas iguais uma embaixo da outra) ganhava: o mapa ficava
+        // deslocado e a carga com o mouse em cima virava a carga de cima
+        const soma = d => { let s = 0; for (const [d2, v] of votos) if (Math.abs(d2 - d) <= 3) s += v; return s; };
+        const cand = [...votos.keys()].map(d => [d, soma(d), votos.get(d)]);
+        mais = Math.max(...cand.map(c => c[1]));
+        const perto = cand.filter(c => Math.abs(c[0] - this.desloc) <= 3);
+        const maisPerto = perto.length ? Math.max(...perto.map(c => c[1])) : 0;
+        // fica no deslocamento atual se ele ainda tem quase tantos votos quanto o melhor
+        const lista = maisPerto >= 0.7 * mais ? perto.filter(c => c[1] === maisPerto) : cand.filter(c => c[1] === mais);
+        lista.sort((a, b) => b[2] - a[2] || Math.abs(a[0] - this.desloc) - Math.abs(b[0] - this.desloc));
+        desloc = lista[0][0];
+        if (maisPerto >= 0.7 * mais) mais = maisPerto;
       } else desloc = this.desloc;
       // não bate com o mapa guardado: não apaga nada (só o botão Limpar apaga), só espera bater de novo
       if (mais < Math.min(2, achadas.length)) return [];
@@ -307,8 +318,9 @@ class Mapa {
     if (novas.length) this.versao++;
     return novas;
   }
-  caixaNaTela(sx, sy) { return this.caixas.find(c => c.x <= sx && sx < c.x + c.w && c.y <= sy + this.desloc && sy + this.desloc < c.y + c.h) || null; }
-  naTela(c) { return {x: c.x, y: c.y - this.desloc, w: c.w, h: c.h}; }
+  caixaNaTela(sx, sy) { return this.caixas.find(c => c.x <= sx && sx < c.x + c.w && c.y <= sy - this.desloc && sy - this.desloc < c.y + c.h) || null; }
+  // tela = mapa + desloc (desloc = quanto a lista rolou; para cima fica negativo)
+  naTela(c) { return {x: c.x, y: c.y + this.desloc, w: c.w, h: c.h}; }
 }
 function sobrepoe(c, x, y, w, h, folga = 6) {
   return !(x + w - folga <= c.x || c.x + c.w - folga <= x || y + h - folga <= c.y || c.y + c.h - folga <= y);

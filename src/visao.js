@@ -149,7 +149,7 @@ const Visao = (() => {
     }
     // cada carga é comparada com ela mesma (o nível normal dela), assim as laranjas não parecem "com o mouse em cima"
     // carga vermelha = o jogo mostrando "não cabe aqui" durante o arrasto: não conta como mouse em cima
-    const rz = Grade.realce(img, vis.map(([c, b]) => vermelha(id, b) || (c.lar && !c.revelada) ? {x: b.x, y: b.y, w: 0, h: 0} : b), vis.map(([c]) => c.base));
+    const rz = Grade.realce(img, vis.map(([c, b]) => vermelha(id, b) || (c.lar && !c.revelada) || (c.base == null && vis.some(([o]) => o.base != null)) ? {x: b.x, y: b.y, w: 0, h: 0} : b), vis.map(([c]) => c.base));
     // nível normal de cada carga: um valor baixo (30%) das últimas leituras. Leituras muito escuras (balão, arrasto
     // por cima) não contam, senão a carga fica parecendo "clara" para sempre
     const nvs = vis.map(([, b]) => Grade.nivelCaixa(img, b)), ok = nvs.filter(v => v != null).sort((a, b) => a - b);
@@ -157,7 +157,11 @@ const Visao = (() => {
     vis.forEach(([c], k) => {
       const lv = nvs[k]; if (lv == null || lv < med - 5 || lv > med + 25) return;
       (c.hist ||= []).push(lv); if (c.hist.length > 40) c.hist.shift();
-      const h = [...c.hist].sort((a, b) => a - b); c.base = Math.min(h[Math.floor(h.length * 0.3)], med + 4);   // mouse em cima desde o começo: o nível dela não pode virar o 'normal'
+      const h = [...c.hist].sort((a, b) => a - b), p30 = h[Math.floor(h.length * 0.3)];
+      // mouse em cima desde o começo: o nível dela não pode virar o 'normal'. Mas carga colorida (revelada pela
+      // dica: roxa, azul, dourada, vermelha, laranja) é mais clara de verdade: essa usa o nível dela mesma
+      if (c.corN == null || (c.corT || 0) < agora - 2000) { c.corN = corDe(id, vis[k][1]) || (c.revelada ? "laranja" : ""); c.corT = agora; }
+      c.base = c.corN ? p30 : Math.min(p30, med + 4);
     });
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
@@ -212,12 +216,14 @@ const Visao = (() => {
   }
   // cor de fundo de uma carga: "roxo", "azul", "dourado", "vermelho" ou null (cinza normal)
   function corDe(id, b) {
-    const d = id.data, W = id.width, H = id.height; let R = 0, G = 0, B = 0, n = 0;
-    for (let ty = 0.2; ty <= 0.85; ty += 0.13) for (let tx = 0.12; tx <= 0.88; tx += 0.12) {
+    // mediana de cada cor (o nome escrito em branco no alto da carga e o ícone não puxam a média)
+    const d = id.data, W = id.width, H = id.height, rs = [], gs = [], bs = [];
+    for (let ty = 0.2; ty <= 0.9; ty += 0.1) for (let tx = 0.1; tx <= 0.9; tx += 0.1) {
       const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) continue;
-      const o = (y * W + x) * 4; R += d[o]; G += d[o + 1]; B += d[o + 2]; n++;
+      const o = (y * W + x) * 4; rs.push(d[o]); gs.push(d[o + 1]); bs.push(d[o + 2]);
     }
-    if (n < 8) return null; R /= n; G /= n; B /= n;
+    if (rs.length < 8) return null;
+    const med = a => a.sort((x, y) => x - y)[a.length >> 1], R = med(rs), G = med(gs), B = med(bs);
     if (B > G + 8 && R > G + 3 && B >= R - 4) return "roxo";
     if (B > R + 10 && B > G + 4) return "azul";
     if (R > G + 18 && R > B + 18 && G < R * 0.55) return "vermelho";
@@ -666,7 +672,7 @@ const Visao = (() => {
       `OCR carregado: ${!!worker} ${!!worker2} falhou: ${ocrFalhou}`,
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
-      "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y - mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
       "", ...DIARIO].join("\n");
     salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
     if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");
