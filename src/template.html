@@ -334,6 +334,8 @@ function pesos(perfil, tipo, preco) {
       w[it.id] = (w[it.id] || 0) + v; soma += v;
     }
   }
+  // essa carga não existe no mapa escolhido (mapa errado na lista): usa os outros mapas em vez de não achar nada
+  if (!soma && perfil != null && tipo != null) return pesos(null, tipo, preco);
   return {w, soma};
 }
 

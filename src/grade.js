@@ -233,7 +233,7 @@ function nivelCaixa(img, b) {
     for (let x = Math.max(0, b.x + 5); x < Math.min(img.w, b.x + b.w - 5); x += passo) v.push(img.d[y * img.w + x]);
   if (v.length < 12) return null;
   v.sort((a, c) => a - c);
-  return v[Math.floor(v.length * 0.6)];
+  return v[Math.floor(v.length * 0.35)];   // fundo da carga (o ícone e o nome em branco ficam fora)
 }
 // bases[k] = nível normal daquela carga (sem o mouse); sem base usa a mediana das outras
 function realce(img, bs, bases = null) {
