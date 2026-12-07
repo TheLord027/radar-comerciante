@@ -152,6 +152,7 @@ const Visao = (() => {
     const rz = Grade.realce(img, vis.map(([c, b]) => vermelha(id, b) || (c.lar && !c.revelada) || (c.base == null && vis.some(([o]) => o.base != null)) ? {x: b.x, y: b.y, w: 0, h: 0} : b), vis.map(([c]) => c.base));
     // nível normal de cada carga: um valor baixo (30%) das últimas leituras. Leituras muito escuras (balão, arrasto
     // por cima) não contam, senão a carga fica parecendo "clara" para sempre
+    const arrastandoAgora = vis.some(([, b]) => vermelha(id, b, 0.2));
     const nvs = vis.map(([, b]) => Grade.nivelCaixa(img, b)), ok = nvs.filter(v => v != null).sort((a, b) => a - b);
     const med = ok.length ? ok[ok.length >> 1] : 0;
     vis.forEach(([c], k) => {
@@ -160,7 +161,13 @@ const Visao = (() => {
       const h = [...c.hist].sort((a, b) => a - b), p30 = h[Math.floor(h.length * 0.3)];
       // mouse em cima desde o começo: o nível dela não pode virar o 'normal'. Mas carga colorida (revelada pela
       // dica: roxa, azul, dourada, vermelha, laranja) é mais clara de verdade: essa usa o nível dela mesma
-      if (c.corN == null || (c.corT || 0) < agora - 2000) { c.corN = corDe(id, vis[k][1]) || (c.revelada ? "laranja" : ""); c.corT = agora; }
+      // cor da carga (revelada pela dica): lida a cada 0,5 s e só vale se repetir 3 vezes seguidas (o vermelho de
+      // "não cabe" ao arrastar dura pouco). Durante o arrasto não lê
+      if (!arrastandoAgora && (c.corT || 0) < agora - 500) {
+        const cr = corDe(id, vis[k][1]) || (c.revelada ? "laranja" : ""); c.corT = agora;
+        c.corC = cr === c.corV ? (c.corC || 0) + 1 : 1; c.corV = cr;
+        if (c.corC >= 3 && c.corN !== cr) { c.corN = cr; mapa.versao++; }
+      }
       c.base = c.corN ? p30 : Math.min(p30, med + 4);
     });
     ultRz = rz;
@@ -576,8 +583,10 @@ const Visao = (() => {
       if (c === hv) cls.push("hover");
       if (c === mapa.ultima) cls.push("ult");
       if (c === mc) cls.push("melhor");
+      const cor = c.corN || c.cor; if (cor) cls.push("cor-" + cor);
       h += `<div class="${cls.join(" ")}" style="left:${Math.round((c.x - x0) * s)}px;top:${Math.round((c.y - y0) * s)}px;width:${Math.round(c.w * s)}px;height:${Math.round(c.h * s)}px">`;
       if (c === mc) h += `<div class="tag-m">★ MELHOR</div>`;
+      if (cor && c !== mc) h += `<div class="tag-cor">${{roxo: "ROXA", azul: "AZUL", vermelho: "VERMELHA", dourado: "DOURADA", laranja: "REVELADA"}[cor] || ""}</div>`;
       const vv = c.itens && c.itens.length ? VISITA.find(x => x.c === c) : null, rt = vv ? retorno(vv) : null;
       if (rt != null) h += `<div class="ret">${Math.round(rt * 100)}%</div>`;
       if (c.itens && !c.itens.length) {

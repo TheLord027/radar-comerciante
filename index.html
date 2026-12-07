@@ -178,6 +178,9 @@ input{accent-color:#38c6f0}
 .vis td.n{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px}
 .hist-k div{background:linear-gradient(180deg,#0f2029,#0a151c);border-color:#1f4252}
 .hist-k b{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+.cx[class*="cor-"]{--cc:#a36ee0;border:2px solid var(--cc)!important;background:linear-gradient(180deg,color-mix(in srgb,var(--cc) 38%,#0b1014),color-mix(in srgb,var(--cc) 18%,#0b1014))!important;box-shadow:0 0 10px color-mix(in srgb,var(--cc) 55%,transparent),inset 0 0 12px color-mix(in srgb,var(--cc) 30%,transparent)!important}
+.cx.cor-roxo{--cc:#a36ee0}.cx.cor-azul{--cc:#4a9bf0}.cx.cor-vermelho{--cc:#e5534b}.cx.cor-dourado{--cc:#e8b53a}.cx.cor-laranja{--cc:#f08a3c}
+.cx .tag-cor{position:absolute;left:0;bottom:0;z-index:2;background:var(--cc);color:#0b0b0b;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:0 3px;border-radius:0 4px 0 0}
 .phone .pc-only{display:none!important}
 </style>
 </head>
@@ -1558,6 +1561,7 @@ const Visao = (() => {
     const rz = Grade.realce(img, vis.map(([c, b]) => vermelha(id, b) || (c.lar && !c.revelada) || (c.base == null && vis.some(([o]) => o.base != null)) ? {x: b.x, y: b.y, w: 0, h: 0} : b), vis.map(([c]) => c.base));
     // nível normal de cada carga: um valor baixo (30%) das últimas leituras. Leituras muito escuras (balão, arrasto
     // por cima) não contam, senão a carga fica parecendo "clara" para sempre
+    const arrastandoAgora = vis.some(([, b]) => vermelha(id, b, 0.2));
     const nvs = vis.map(([, b]) => Grade.nivelCaixa(img, b)), ok = nvs.filter(v => v != null).sort((a, b) => a - b);
     const med = ok.length ? ok[ok.length >> 1] : 0;
     vis.forEach(([c], k) => {
@@ -1566,7 +1570,13 @@ const Visao = (() => {
       const h = [...c.hist].sort((a, b) => a - b), p30 = h[Math.floor(h.length * 0.3)];
       // mouse em cima desde o começo: o nível dela não pode virar o 'normal'. Mas carga colorida (revelada pela
       // dica: roxa, azul, dourada, vermelha, laranja) é mais clara de verdade: essa usa o nível dela mesma
-      if (c.corN == null || (c.corT || 0) < agora - 2000) { c.corN = corDe(id, vis[k][1]) || (c.revelada ? "laranja" : ""); c.corT = agora; }
+      // cor da carga (revelada pela dica): lida a cada 0,5 s e só vale se repetir 3 vezes seguidas (o vermelho de
+      // "não cabe" ao arrastar dura pouco). Durante o arrasto não lê
+      if (!arrastandoAgora && (c.corT || 0) < agora - 500) {
+        const cr = corDe(id, vis[k][1]) || (c.revelada ? "laranja" : ""); c.corT = agora;
+        c.corC = cr === c.corV ? (c.corC || 0) + 1 : 1; c.corV = cr;
+        if (c.corC >= 3 && c.corN !== cr) { c.corN = cr; mapa.versao++; }
+      }
       c.base = c.corN ? p30 : Math.min(p30, med + 4);
     });
     ultRz = rz;
@@ -1982,8 +1992,10 @@ const Visao = (() => {
       if (c === hv) cls.push("hover");
       if (c === mapa.ultima) cls.push("ult");
       if (c === mc) cls.push("melhor");
+      const cor = c.corN || c.cor; if (cor) cls.push("cor-" + cor);
       h += `<div class="${cls.join(" ")}" style="left:${Math.round((c.x - x0) * s)}px;top:${Math.round((c.y - y0) * s)}px;width:${Math.round(c.w * s)}px;height:${Math.round(c.h * s)}px">`;
       if (c === mc) h += `<div class="tag-m">★ MELHOR</div>`;
+      if (cor && c !== mc) h += `<div class="tag-cor">${{roxo: "ROXA", azul: "AZUL", vermelho: "VERMELHA", dourado: "DOURADA", laranja: "REVELADA"}[cor] || ""}</div>`;
       const vv = c.itens && c.itens.length ? VISITA.find(x => x.c === c) : null, rt = vv ? retorno(vv) : null;
       if (rt != null) h += `<div class="ret">${Math.round(rt * 100)}%</div>`;
       if (c.itens && !c.itens.length) {
