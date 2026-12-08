@@ -1561,13 +1561,13 @@ const Visao = (() => {
   }
   function parar() { pararIntervalo(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
 
-  const ALT_MAX = 800;
+  const ALT_MAX = 1080;
   let ocupadoCiclo = false;
   function ciclo() {
     if (ocupadoCiclo || !video || video.readyState < 2 || !video.videoWidth) return;
     ocupadoCiclo = true;
     try {
-      // a grade e o realce rodam numa cópia menor (até 800 px de altura, como nos vídeos de teste): em 1440p/4K o quadro
+      // a grade e o realce rodam numa cópia menor (até 1080 px de altura: em tela cheia a célula fica com 64 px, o tamanho mais testado): em 1440p/4K o quadro
       // inteiro levava ~150 ms e travava a página (o som ficava sem ser analisado). O OCR e as fotos usam o vídeo inteiro.
       const k = Math.min(1, ALT_MAX / video.videoHeight);
       const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
