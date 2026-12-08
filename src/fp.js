@@ -1,6 +1,21 @@
 // ---------- fingerprint estilo Shazam: só os picos mais fortes do espectro, em pares ----------
 const FP_HOP = 120, FP_FAN = 10, FP_DT = 30, FP_DF = 64;
+// a.fim (opcional) = posição absoluta do fim do trecho no áudio capturado, múltipla de FP_HOP: aí os quadros já
+// calculados na comparação anterior (0,12 s atrás) são reaproveitados em vez de refazer as ~300 FFTs toda vez
+const FPC = {m: new Map(), ult: -1};
 function fpEspectroDb(a) {
+  if (a.fim != null && a.length >= N_FFT && (a.fim - a.length) % FP_HOP === 0) {
+    if (a.fim < FPC.ult) FPC.m = new Map();
+    FPC.ult = a.fim;
+    const F = Math.floor((a.length - N_FFT) / FP_HOP) + 1, d = new Float32Array(F * B), k0 = (a.fim - a.length) / FP_HOP;
+    for (let f = 0; f < F; f++) {
+      let row = FPC.m.get(k0 + f);
+      if (!row) { row = new Float32Array(B); fftMag(a, f * FP_HOP, row, 0); for (let i = 0; i < B; i++) row[i] = 20 * Math.log10(row[i] + 1e-7); FPC.m.set(k0 + f, row); }
+      d.set(row, f * B);
+    }
+    if (FPC.m.size > 3 * F) for (const k of FPC.m.keys()) if (k < k0) FPC.m.delete(k);
+    return {F, d};
+  }
   if (a.length < N_FFT) { const b = new Float32Array(N_FFT); b.set(a); a = b; }
   const F = Math.floor((a.length - N_FFT) / FP_HOP) + 1, d = new Float32Array(F * B);
   for (let f = 0; f < F; f++) fftMag(a, f * FP_HOP, d, f * B);
@@ -49,7 +64,9 @@ class Impressoes {
     for (const [h, t] of H) { let l = this.db.get(h); if (!l) this.db.set(h, l = []); l.push(k * 100000 + t); }
   }
   // [{sid, nota, votos, nome}] do melhor para o pior (um por número de som)
-  comparar(audio, permitidos) {
+  comparar(audio, permitidos) { return this.melhores(this.votar(audio), permitidos); }
+  // votos de cada som (feito uma vez; melhores() filtra pelos sons permitidos)
+  votar(audio) {
     const S = fpEspectroDb(audio);
     const fundo = new Float32Array(B), col = new Float32Array(S.F);
     for (let f = 0; f < B; f++) { for (let t = 0; t < S.F; t++) col[t] = S.d[t * B + f]; fundo[f] = mediana(col); }
@@ -59,6 +76,9 @@ class Impressoes {
       const l = this.db.get(h); if (!l) continue;
       for (const v of l) { const k = Math.floor(v / 100000), tt = v % 100000; const key = k * 10000 + ((t - tt) >> 1) + 5000; votos.set(key, (votos.get(key) || 0) + 1); }
     }
+    return votos;
+  }
+  melhores(votos, permitidos) {
     const melhor = new Map();
     for (const [key, v] of votos) {
       const k = Math.floor(key / 10000), sid = this.sid[k];

@@ -698,11 +698,12 @@ const Visao = (() => {
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
       (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
-      `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
+      `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s (${Math.round(PASSOS.ms || 0)} ms cada) · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");
     salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
     if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");
+    const w = typeof AUDIO !== "undefined" && AUDIO.wav(); if (w) salvarArquivo(`diagnostico_${hh}_audio.wav`, w);
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 

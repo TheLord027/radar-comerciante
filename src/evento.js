@@ -177,10 +177,12 @@ class Escuta {
       const baixo = !!a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
       return {fp, a, b, forte, baixo};
     };
-    let v = avaliar(impressoes.comparar(janela, perm), perm ? 8 : 12);
+    const t0 = performance.now(), votos = impressoes.votar(janela);
+    let v = avaliar(impressoes.melhores(votos, perm), perm ? 8 : 12);
     // a carga lida pode estar errada (mouse em outra carga, tipo/preço lido errado): aí os sons dela não batem.
     // Compara com todos os sons, com a regra mais rígida, para não perder um som claro por causa disso.
-    if (perm && !v.forte && !v.baixo) { const v2 = avaliar(impressoes.comparar(janela, null), 12); if (v2.forte || v2.baixo) v = v2; }
+    if (perm && !v.forte && !v.baixo) { const v2 = avaliar(impressoes.melhores(votos, null), 12); if (v2.forte || v2.baixo) v = v2; }
+    PASSOS.ms = (PASSOS.ms || 0) * 0.9 + (performance.now() - t0) * 0.1;
     const {fp, a, b, forte, baixo} = v;
     // quase bateu: guarda para o Diagnóstico (assim dá para ver por que um som não foi reconhecido no seu PC)
     if (!forte && !baixo && a && a.votos >= 5) {

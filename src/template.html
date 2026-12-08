@@ -684,7 +684,16 @@ async function carregarModelos() {
 /*EVENTO*/
 // ======================= captura =======================
 let cap = null;
-const AUDIO = {modo: "-", t0: 0, recebido: 0};
+// últimos 60 s do som que o site ouviu: o Diagnóstico salva como .wav (para testar exatamente o que chegou no seu PC)
+const AUDIO = {modo: "-", t0: 0, recebido: 0, anel: new Float32Array(60 * SR), pos: 0,
+  wav() {
+    const an = this.anel, n = Math.min(an.length, this.recebido); if (!n) return null;
+    const dv = new DataView(new ArrayBuffer(44 + n * 2)), txt = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+    txt(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); txt(8, "WAVE"); txt(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, SR, true); dv.setUint32(28, SR * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); txt(36, "data"); dv.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) { const v = an[(this.pos - n + i + an.length) % an.length]; dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true); }
+    return new Blob([dv.buffer], {type: "audio/wav"});
+  }};
 async function iniciar() {
   const st = $("status");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { st.className = "status err"; st.textContent = "Este navegador não deixa capturar o som. Use Chrome ou Edge no PC."; return; }
@@ -709,6 +718,7 @@ async function iniciar() {
       buf.copyWithin(0, n); longo.copyWithin(0, n);
       for (let i = 0; i < n; i++) { const v = b ? (a[i] + b[i]) / 2 : a[i]; buf[BUF_N - n + i] = v; longo[EV_N - n + i] = v; const x = Math.abs(v); if (x > pico) pico = x; }
       escrito += n; total += n; AUDIO.recebido += n;
+      const an = AUDIO.anel; for (let i = 0; i < n; i++) { an[AUDIO.pos] = b ? (a[i] + b[i]) / 2 : a[i]; AUDIO.pos = (AUDIO.pos + 1) % an.length; }
     };
     // AudioWorklet: o som é juntado no thread de áudio e chega em fila, então nada se perde se a página travar um pouco
     // (o ScriptProcessor antigo perdia pedaços do som quando a página estava ocupada)
@@ -740,7 +750,10 @@ async function iniciar() {
       if (ocupado || total < 1.5 * SR || agora - ultPasso < 0.12) return;
       ocupado = true; ultPasso = agora;
       try {
-        const ev = esc.passo(agora, longo.subarray(EV_N - Math.round(1.5 * SR)), contextoEm);
+        // trecho termina numa posição múltipla de FP_HOP: assim os quadros do espectro da comparação anterior são reaproveitados
+        const r = total % FP_HOP, N15 = Math.round(1.5 * SR), jan = longo.subarray(EV_N - r - N15, EV_N - r);
+        jan.fim = total - r;
+        const ev = esc.passo(agora, jan, contextoEm);
         if (ev) {
           guardarGravacao(ev.clip, ev.res, ev.info);
           achou(ev.res.r, {...ev.info, clip: ev.clip});
