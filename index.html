@@ -764,7 +764,8 @@ function possiveis(ctx = S) {
 }
 function permitidosDe(ctx = S) {
   const w = possiveis(ctx), ok = new Set();
-  for (const id in w) { const i = ITENS[id]; if (!(S.sem1x1 && e1x1(i))) ok.add(i.soundId); }
+  const so1 = ctx.tam && ctx.tam[0] * ctx.tam[1] === 1;
+  for (const id in w) { const i = ITENS[id]; if (so1 || !(S.sem1x1 && e1x1(i))) ok.add(i.soundId); }
   return ok;
 }
 function atualizarPermitidos() {
@@ -777,7 +778,9 @@ function atualizarPermitidos() {
 // calcula o resultado de um som detectado
 function calcular(som, nota, ctx = S) {
   const w = possiveis(ctx);
-  const filtro = i => i.soundId === som && !(S.sem1x1 && e1x1(i));
+  // carga de 1 slot só tem item de 1 slot: aí os itens 1x1 não são ignorados
+  const so1 = ctx.tam && ctx.tam[0] * ctx.tam[1] === 1;
+  const filtro = i => i.soundId === som && (so1 || !(S.sem1x1 && e1x1(i)));
   const l = lista(w, filtro);
   return {som, nota, lista: l, mapa: S.mapa, modo: S.modo, tipo: ctx.tipo, preco: ctx.preco, tam: ctx.tam, hora: Date.now()};
 }
@@ -1383,7 +1386,10 @@ function achou(r, ev = null) {
   let res = calcular(r.sid, r.nota, ctx);
   // o som não bate com o que a carga pode ter (tipo/preço/tamanho lido errado): vai soltando as condições
   // em vez de não mostrar nada
-  for (const c2 of [{tipo: ctx.tipo, preco: ctx.preco, tam: null}, {tipo: ctx.tipo, preco: null, tam: ctx.tam}, {tipo: ctx.tipo, preco: null, tam: null}, {tipo: null, preco: null, tam: ctx.tam}, {tipo: null, preco: null, tam: null}]) {
+  // o tamanho da carga vem do grid (é confiável): nunca mostra item que não cabe nela
+  const tamFixo = cx && cx.cols;
+  const soltar = [{tipo: ctx.tipo, preco: ctx.preco, tam: null}, {tipo: ctx.tipo, preco: null, tam: ctx.tam}, {tipo: ctx.tipo, preco: null, tam: null}, {tipo: null, preco: null, tam: ctx.tam}, {tipo: null, preco: null, tam: null}].filter(c2 => !tamFixo || c2.tam);
+  for (const c2 of soltar) {
     if (res.lista.length) break;
     res = calcular(r.sid, r.nota, c2); res.solto = true;
   }
