@@ -320,6 +320,19 @@ const e1x1 = i => i.size[0] === 1 && i.size[1] === 1;
 // item cabe numa carga de cols x linhas do grid (gira=true aceita deitado/em pé)
 const cabeNoTamanho = (i, c, r, gira = true) => (i.size[0] === c && i.size[1] === r) || (gira && i.size[0] === r && i.size[1] === c);
 
+// relógio num Worker: com o jogo na frente, o Chrome deixa o setInterval da aba bem lento (1 vez por segundo ou menos).
+// O Worker não sofre isso, então a escuta e o mapa continuam rodando no ritmo certo
+const RELOGIO = (() => {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(["const t={};onmessage=e=>{const[d,id,ms]=e.data;if(d==='+')t[id]=setInterval(()=>postMessage(id),ms);else{clearInterval(t[id]);delete t[id];}}"], {type: "text/javascript"})));
+    const fns = {}; let n = 0;
+    w.onmessage = e => { const f = fns[e.data]; if (f) f(); };
+    return {criar(fn, ms) { const id = ++n; fns[id] = fn; w.postMessage(["+", id, ms]); return "w" + id; }, parar(id) { const k = +String(id).slice(1); delete fns[k]; w.postMessage(["-", k]); }};
+  } catch (e) { return null; }
+})();
+function intervalo(fn, ms) { return RELOGIO ? RELOGIO.criar(fn, ms) : setInterval(fn, ms); }
+function pararIntervalo(id) { if (id == null) return; if (RELOGIO && String(id)[0] === "w") RELOGIO.parar(id); else clearInterval(id); }
+
 function pesos(perfil, tipo, preco) {
   // peso de cada item (chance de sair), somando as caixas que batem
   const w = {};
@@ -696,7 +709,7 @@ async function iniciar() {
     // escuta contínua: a cada 0,12 s compara os últimos 1,5 s com as impressões dos sons (como o Shazam)
     const esc = new Escuta();
     let ocupado = false, ultPasso = 0;
-    const timer = setInterval(() => {
+    const timer = intervalo(() => {
       $("lvl").style.width = Math.min(100, Math.sqrt(pico) * 140) + "%"; pico *= 0.6;
       const agora = performance.now() / 1000;
       if (ocupado || total < 1.5 * SR || agora - ultPasso < 0.12) return;
@@ -723,7 +736,7 @@ async function iniciar() {
 }
 function parar() {
   if (!cap) return;
-  Visao.parar(); clearInterval(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); cap.ac.close();
+  Visao.parar(); pararIntervalo(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); cap.ac.close();
   cap = null; $("ouvir").textContent = "Ouvir o jogo"; $("ouvir").classList.remove("stop");
   $("lvl").style.width = "0"; $("status").className = "status"; $("status").textContent = "Parado.";
 }

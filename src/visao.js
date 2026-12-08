@@ -96,9 +96,9 @@ const Visao = (() => {
     cv = document.createElement("canvas"); cx2 = cv.getContext("2d", {willReadFrequently: true});
     carregarOcr();
     setStatus("Procurando o Comerciante na tela...");
-    timer = setInterval(ciclo, 150);
+    timer = intervalo(ciclo, 150);
   }
-  function parar() { clearInterval(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
+  function parar() { pararIntervalo(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
 
   let ocupadoCiclo = false;
   function ciclo() {
@@ -682,6 +682,8 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
+      "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");
     salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
     if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");

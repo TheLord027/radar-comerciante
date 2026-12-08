@@ -159,6 +159,7 @@ function contextoEm(t) {
   }
   return {cx: c, ctx, perm: permitidosDe(ctx)};
 }
+const QUASE = [], PASSOS = {n: 0, t0: performance.now()};
 class Escuta {
   constructor() { this.ult = new Map(); this.ultT = -9; this.ultNota = 0; this.ultInfo = null; }
   // devolve um evento ({res, info, clip}) assim que o som bate (sem esperar o som acabar), ou null
@@ -175,6 +176,12 @@ class Escuta {
     // regra normal, ou: som baixo/gravação comprimida (nota baixa) mas com muitos votos e bem na frente do segundo
     const forte = a && a.nota >= S.rigorFp && a.votos >= minV && a.nota >= b.nota * 1.6;
     const baixo = a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
+    // quase bateu: guarda para o Diagnóstico (assim dá para ver por que um som não foi reconhecido no seu PC)
+    if (!forte && !baixo && a && a.votos >= 5) {
+      QUASE.push(`${new Date().toLocaleTimeString("pt-BR")} som ${a.sid} nota ${Math.round(a.nota * 100)} votos ${a.votos} · 2º som ${b.sid || "-"} nota ${Math.round(b.nota * 100)} votos ${b.votos} · carga ${info.cx ? info.cx.cols + "x" + info.cx.rows + " " + (info.cx.tipo || "?") + " " + (info.cx.preco || "?") : "-"} · volume ${mx.toFixed(3)}`);
+      if (QUASE.length > 80) QUASE.shift();
+    }
+    PASSOS.n++;
     if (!forte && !baixo) return null;
     // resto do mesmo som, ou o som de soltar (vem uns 2-3 s depois do de pegar, e o mouse já está em outro lugar)
     // (só ignora se for a MESMA carga; outra carga com o mesmo som conta normalmente)

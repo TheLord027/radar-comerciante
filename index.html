@@ -651,6 +651,19 @@ const e1x1 = i => i.size[0] === 1 && i.size[1] === 1;
 // item cabe numa carga de cols x linhas do grid (gira=true aceita deitado/em pé)
 const cabeNoTamanho = (i, c, r, gira = true) => (i.size[0] === c && i.size[1] === r) || (gira && i.size[0] === r && i.size[1] === c);
 
+// relógio num Worker: com o jogo na frente, o Chrome deixa o setInterval da aba bem lento (1 vez por segundo ou menos).
+// O Worker não sofre isso, então a escuta e o mapa continuam rodando no ritmo certo
+const RELOGIO = (() => {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(["const t={};onmessage=e=>{const[d,id,ms]=e.data;if(d==='+')t[id]=setInterval(()=>postMessage(id),ms);else{clearInterval(t[id]);delete t[id];}}"], {type: "text/javascript"})));
+    const fns = {}; let n = 0;
+    w.onmessage = e => { const f = fns[e.data]; if (f) f(); };
+    return {criar(fn, ms) { const id = ++n; fns[id] = fn; w.postMessage(["+", id, ms]); return "w" + id; }, parar(id) { const k = +String(id).slice(1); delete fns[k]; w.postMessage(["-", k]); }};
+  } catch (e) { return null; }
+})();
+function intervalo(fn, ms) { return RELOGIO ? RELOGIO.criar(fn, ms) : setInterval(fn, ms); }
+function pararIntervalo(id) { if (id == null) return; if (RELOGIO && String(id)[0] === "w") RELOGIO.parar(id); else clearInterval(id); }
+
 function pesos(perfil, tipo, preco) {
   // peso de cada item (chance de sair), somando as caixas que batem
   const w = {};
@@ -1226,6 +1239,7 @@ function contextoEm(t) {
   }
   return {cx: c, ctx, perm: permitidosDe(ctx)};
 }
+const QUASE = [], PASSOS = {n: 0, t0: performance.now()};
 class Escuta {
   constructor() { this.ult = new Map(); this.ultT = -9; this.ultNota = 0; this.ultInfo = null; }
   // devolve um evento ({res, info, clip}) assim que o som bate (sem esperar o som acabar), ou null
@@ -1242,6 +1256,12 @@ class Escuta {
     // regra normal, ou: som baixo/gravação comprimida (nota baixa) mas com muitos votos e bem na frente do segundo
     const forte = a && a.nota >= S.rigorFp && a.votos >= minV && a.nota >= b.nota * 1.6;
     const baixo = a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
+    // quase bateu: guarda para o Diagnóstico (assim dá para ver por que um som não foi reconhecido no seu PC)
+    if (!forte && !baixo && a && a.votos >= 5) {
+      QUASE.push(`${new Date().toLocaleTimeString("pt-BR")} som ${a.sid} nota ${Math.round(a.nota * 100)} votos ${a.votos} · 2º som ${b.sid || "-"} nota ${Math.round(b.nota * 100)} votos ${b.votos} · carga ${info.cx ? info.cx.cols + "x" + info.cx.rows + " " + (info.cx.tipo || "?") + " " + (info.cx.preco || "?") : "-"} · volume ${mx.toFixed(3)}`);
+      if (QUASE.length > 80) QUASE.shift();
+    }
+    PASSOS.n++;
     if (!forte && !baixo) return null;
     // resto do mesmo som, ou o som de soltar (vem uns 2-3 s depois do de pegar, e o mouse já está em outro lugar)
     // (só ignora se for a MESMA carga; outra carga com o mesmo som conta normalmente)
@@ -1341,7 +1361,7 @@ async function iniciar() {
     // escuta contínua: a cada 0,12 s compara os últimos 1,5 s com as impressões dos sons (como o Shazam)
     const esc = new Escuta();
     let ocupado = false, ultPasso = 0;
-    const timer = setInterval(() => {
+    const timer = intervalo(() => {
       $("lvl").style.width = Math.min(100, Math.sqrt(pico) * 140) + "%"; pico *= 0.6;
       const agora = performance.now() / 1000;
       if (ocupado || total < 1.5 * SR || agora - ultPasso < 0.12) return;
@@ -1368,7 +1388,7 @@ async function iniciar() {
 }
 function parar() {
   if (!cap) return;
-  Visao.parar(); clearInterval(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); cap.ac.close();
+  Visao.parar(); pararIntervalo(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); cap.ac.close();
   cap = null; $("ouvir").textContent = "Ouvir o jogo"; $("ouvir").classList.remove("stop");
   $("lvl").style.width = "0"; $("status").className = "status"; $("status").textContent = "Parado.";
 }
@@ -1512,9 +1532,9 @@ const Visao = (() => {
     cv = document.createElement("canvas"); cx2 = cv.getContext("2d", {willReadFrequently: true});
     carregarOcr();
     setStatus("Procurando o Comerciante na tela...");
-    timer = setInterval(ciclo, 150);
+    timer = intervalo(ciclo, 150);
   }
-  function parar() { clearInterval(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
+  function parar() { pararIntervalo(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
 
   let ocupadoCiclo = false;
   function ciclo() {
@@ -2098,6 +2118,8 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
+      "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");
     salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
     if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");
