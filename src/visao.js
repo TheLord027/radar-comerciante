@@ -601,6 +601,10 @@ const Visao = (() => {
       } else {
         h += `<div class="nm2">${c.tipo ? CURTO[c.tipo] || "" : ""}</div>`;
         if (c.preco) h += `<div class="pr">${c.preco >= 1000 ? (c.preco / 1000) + "K" : c.preco}</div>`;
+        // carga misteriosa incomum (? roxo) e rara (? metade roxo, metade vermelho): só no radar, nunca no jogo.
+        // 4 e 6 casas: no meio. 2 casas: no canto. 1 casa: nada
+        const misterio = c.tipo === "Uncommon Mystery Cargo" ? "inc" : c.tipo === "Rare Mystery Cargo" ? "rara" : null;
+        if (misterio && c.cols * c.rows >= 2) { const g = c.cols * c.rows >= 4; h += `<div class="interr ${misterio} ${g ? "meio" : "canto"}" style="font-size:${Math.round(Math.min(c.w, c.h) * s * (g ? 0.5 : 0.45))}px">?</div>`; }
       }
       h += `</div>`;
     }
