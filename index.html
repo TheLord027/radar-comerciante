@@ -1255,12 +1255,18 @@ class Escuta {
     const perto = agora - this.ultT < 0.35;
     const info = perto && this.ultInfo ? this.ultInfo : pegarCtx(agora - 0.2);
     const perm = info.perm && info.perm.size ? info.perm : null;
-    const fp = impressoes.comparar(janela, perm);
-    const a = fp[0], b = fp[1] || {nota: 0, votos: 0};
-    const minV = perm ? 8 : 12;
     // regra normal, ou: som baixo/gravação comprimida (nota baixa) mas com muitos votos e bem na frente do segundo
-    const forte = a && a.nota >= S.rigorFp && a.votos >= minV && a.nota >= b.nota * 1.6;
-    const baixo = a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
+    const avaliar = (fp, minV) => {
+      const a = fp[0], b = fp[1] || {nota: 0, votos: 0};
+      const forte = !!a && a.nota >= S.rigorFp && a.votos >= minV && a.nota >= b.nota * 1.6;
+      const baixo = !!a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
+      return {fp, a, b, forte, baixo};
+    };
+    let v = avaliar(impressoes.comparar(janela, perm), perm ? 8 : 12);
+    // a carga lida pode estar errada (mouse em outra carga, tipo/preço lido errado): aí os sons dela não batem.
+    // Compara com todos os sons, com a regra mais rígida, para não perder um som claro por causa disso.
+    if (perm && !v.forte && !v.baixo) { const v2 = avaliar(impressoes.comparar(janela, null), 12); if (v2.forte || v2.baixo) v = v2; }
+    const {fp, a, b, forte, baixo} = v;
     // quase bateu: guarda para o Diagnóstico (assim dá para ver por que um som não foi reconhecido no seu PC)
     if (!forte && !baixo && a && a.votos >= 5) {
       QUASE.push(`${new Date().toLocaleTimeString("pt-BR")} som ${a.sid} nota ${Math.round(a.nota * 100)} votos ${a.votos} · 2º som ${b.sid || "-"} nota ${Math.round(b.nota * 100)} votos ${b.votos} · carga ${info.cx ? info.cx.cols + "x" + info.cx.rows + " " + (info.cx.tipo || "?") + " " + (info.cx.preco || "?") : "-"} · volume ${mx.toFixed(3)}`);
