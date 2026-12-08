@@ -735,7 +735,7 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
-      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
+      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · buracos ${((AUDIO.lacunas || 0) / SR).toFixed(1)} s · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
       `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s (${Math.round(PASSOS.ms || 0)} ms cada) · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");

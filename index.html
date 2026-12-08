@@ -1389,9 +1389,7 @@ async function iniciar() {
     });
     const at = stream.getAudioTracks();
     if (!at.length) { stream.getTracks().forEach(t => t.stop()); st.className = "status err"; st.textContent = "Veio sem som. Escolha de novo e marque \"Compartilhar áudio\" (ou Tela inteira + áudio do sistema)."; return; }
-    const ac = new AudioContext({sampleRate: SR});
-    const src = ac.createMediaStreamSource(new MediaStream(at));
-    const mudo = ac.createGain(); mudo.gain.value = 0;
+    let ac = null;
     const buf = new Float32Array(BUF_N), longo = new Float32Array(EV_N); let escrito = 0, pico = 0, total = 0;
     const receber = (a, b) => {
       const n = a.length;
@@ -1400,10 +1398,40 @@ async function iniciar() {
       escrito += n; total += n; AUDIO.recebido += n;
       const an = AUDIO.anel; for (let i = 0; i < n; i++) { an[AUDIO.pos] = b ? (a[i] + b[i]) / 2 : a[i]; AUDIO.pos = (AUDIO.pos + 1) % an.length; }
     };
-    // AudioWorklet: o som é juntado no thread de áudio e chega em fila, então nada se perde se a página travar um pouco
-    // (o ScriptProcessor antigo perdia pedaços do som quando a página estava ocupada)
-    let proc = null;
+    // 1º jeito: ler o som direto da captura num Worker (MediaStreamTrackProcessor). Não depende do áudio do navegador
+    // tocar: com o jogo pesando no PC, o AudioContext pulava pedaços (o Diagnóstico mostrou só 78% do som chegando).
+    // As marcas de tempo de cada pedaço mostram buracos; eles viram silêncio (assim o resto do som fica no lugar certo).
+    let proc = null, leitor = null;
     try {
+      if (!window.MediaStreamTrackProcessor || !window.Worker) throw 0;
+      const mstp = new MediaStreamTrackProcessor({track: at[0], maxBufferSize: 500});
+      const cod = `onmessage = async e => {
+        const rd = e.data.getReader(), SR = ${SR};
+        let out = new Float32Array(1200), n = 0, prox = null, acc = 0, cnt = 0, fase = 0, lac = 0, tot = 0;
+        const emitir = v => { out[n++] = v; tot++; if (n === out.length) { postMessage({a: out, lac}, [out.buffer]); out = new Float32Array(1200); n = 0; } };
+        for (;;) {
+          const {value: ad, done} = await rd.read(); if (done) break;
+          try {
+            const sr = ad.sampleRate, nf = ad.numberOfFrames, ch = ad.numberOfChannels, passo = sr / SR;
+            if (prox != null) { const gap = Math.round((ad.timestamp - prox) / 1e6 * SR); if (gap > SR * 0.02 && gap < SR * 3) { lac += gap; for (let i = 0; i < gap; i++) emitir(0); } }
+            prox = ad.timestamp + nf / sr * 1e6;
+            const pl = [];
+            for (let c = 0; c < Math.min(ch, 2); c++) { const d = new Float32Array(nf); try { ad.copyTo(d, {planeIndex: c, format: "f32-planar"}); } catch (er) { ad.copyTo(d, {planeIndex: c}); } pl.push(d); }
+            for (let i = 0; i < nf; i++) {
+              acc += pl.length > 1 ? (pl[0][i] + pl[1][i]) / 2 : pl[0][i]; cnt++; fase += 1;
+              if (fase >= passo) { fase -= passo; emitir(acc / cnt); acc = 0; cnt = 0; }
+            }
+          } finally { ad.close(); }
+        }
+      };`;
+      leitor = new Worker(URL.createObjectURL(new Blob([cod], {type: "application/javascript"})));
+      leitor.onmessage = e => { AUDIO.lacunas = e.data.lac; receber(e.data.a, null); };
+      leitor.postMessage(mstp.readable, [mstp.readable]);
+      AUDIO.modo = "processor";
+    } catch (e) { leitor = null; }
+    // 2º jeito: AudioWorklet (o som é juntado no thread de áudio e chega em fila); 3º: ScriptProcessor
+    if (!leitor) try {
+      ac = new AudioContext({sampleRate: SR});
       if (!ac.audioWorklet) throw 0;
       const cod = `class Junta extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1200);this.n=0;}
         process(inp){const i=inp[0];if(i&&i.length){const a=i[0],b=i[1]||a;for(let k=0;k<a.length;k++){this.b[this.n++]=(a[k]+b[k])/2;
@@ -1419,8 +1447,11 @@ async function iniciar() {
       proc.onaudioprocess = ev => { const ib = ev.inputBuffer, a = ib.getChannelData(0); receber(a, ib.numberOfChannels > 1 ? ib.getChannelData(1) : a); };
       AUDIO.modo = "scriptprocessor";
     }
-    AUDIO.t0 = performance.now(); AUDIO.recebido = 0;
-    src.connect(proc); proc.connect(mudo); mudo.connect(ac.destination);
+    AUDIO.t0 = performance.now(); AUDIO.recebido = 0; AUDIO.lacunas = 0;
+    if (ac) {
+      const src = ac.createMediaStreamSource(new MediaStream(at)), mudo = ac.createGain(); mudo.gain.value = 0;
+      src.connect(proc); proc.connect(mudo); mudo.connect(ac.destination);
+    }
     // escuta contínua: a cada 0,12 s compara os últimos 1,5 s com as impressões dos sons (como o Shazam)
     const esc = new Escuta();
     let ocupado = false, ultPasso = 0;
@@ -1443,7 +1474,7 @@ async function iniciar() {
     }, 50);
     at[0].addEventListener("ended", parar);
     stream.getVideoTracks().forEach(t => t.addEventListener("ended", parar));
-    cap = {stream, ac, timer};
+    cap = {stream, ac, timer, leitor};
     Visao.iniciar(stream);
     $("ouvir").textContent = "Parar"; $("ouvir").classList.add("stop");
     st.className = "status ok"; st.textContent = "Ouvindo o jogo. Vá ao Comerciante e arraste uma carga.";
@@ -1454,7 +1485,7 @@ async function iniciar() {
 }
 function parar() {
   if (!cap) return;
-  Visao.parar(); pararIntervalo(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); cap.ac.close();
+  Visao.parar(); pararIntervalo(cap.timer); cap.stream.getTracks().forEach(t => t.stop()); if (cap.ac) cap.ac.close(); if (cap.leitor) cap.leitor.terminate();
   cap = null; $("ouvir").textContent = "Ouvir o jogo"; $("ouvir").classList.remove("stop");
   $("lvl").style.width = "0"; $("status").className = "status"; $("status").textContent = "Parado.";
 }
@@ -2237,7 +2268,7 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
-      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
+      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · buracos ${((AUDIO.lacunas || 0) / SR).toFixed(1)} s · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
       `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s (${Math.round(PASSOS.ms || 0)} ms cada) · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");
