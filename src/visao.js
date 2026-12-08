@@ -100,12 +100,16 @@ const Visao = (() => {
   }
   function parar() { pararIntervalo(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
 
+  const ALT_MAX = 800;
   let ocupadoCiclo = false;
   function ciclo() {
     if (ocupadoCiclo || !video || video.readyState < 2 || !video.videoWidth) return;
     ocupadoCiclo = true;
     try {
-      const w = video.videoWidth, h = video.videoHeight;
+      // a grade e o realce rodam numa cópia menor (até 800 px de altura, como nos vídeos de teste): em 1440p/4K o quadro
+      // inteiro levava ~150 ms e travava a página (o som ficava sem ser analisado). O OCR e as fotos usam o vídeo inteiro.
+      const k = Math.min(1, ALT_MAX / video.videoHeight);
+      const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       cx2.drawImage(video, 0, 0, w, h);
       processar(cv);
@@ -291,11 +295,17 @@ const Visao = (() => {
     }
     return n >= 10 && ok / n >= min;
   }
+  // fonte em resolução cheia para recortes (OCR, foto): o vídeo, se o quadro processado foi reduzido
+  function cheia(src) {
+    if (video && src === cv && video.videoWidth > cv.width) return {img: video, k: video.videoWidth / cv.width};
+    return {img: src, k: 1};
+  }
   function foto(src, b) {
     try {
       const s = Math.min(1, 140 / b.w), c = document.createElement("canvas");
       c.width = Math.round(b.w * s); c.height = Math.round(b.h * s);
-      c.getContext("2d").drawImage(src, b.x, b.y, b.w, b.h, 0, 0, c.width, c.height);
+      const F = cheia(src);
+      c.getContext("2d").drawImage(F.img, b.x * F.k, b.y * F.k, b.w * F.k, b.h * F.k, 0, 0, c.width, c.height);
       return c.toDataURL("image/jpeg", 0.75);
     } catch (e) { return null; }
   }
@@ -333,11 +343,12 @@ const Visao = (() => {
     const x0 = Math.max(0, Math.round(reg.x0)), y0 = Math.max(0, Math.round(reg.y0));
     const x1 = Math.min(src.width, Math.round(reg.x1)), y1 = Math.min(src.height, Math.round(reg.y1));
     if (x1 - x0 < 20 || y1 - y0 < 12) return;
-    const esc = Math.max(1, Math.min(2, 96 / p));
+    const F = cheia(src), kk = F.k;
+    const esc = Math.max(1, Math.min(2, 96 / (p * kk))) * kk;   // pixels do recorte por pixel do quadro processado
     const c = document.createElement("canvas");
     c.width = Math.round((x1 - x0) * esc); c.height = Math.round((y1 - y0) * esc);
     const oc = c.getContext("2d"); oc.imageSmoothingQuality = "high";
-    oc.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+    oc.drawImage(F.img, x0 * kk, y0 * kk, (x1 - x0) * kk, (y1 - y0) * kk, 0, 0, c.width, c.height);
     if (comNomes) ocrOcupado = true; else ocr2Ocupado = true;
     try {
       const t0 = performance.now();
@@ -686,6 +697,7 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
       `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");

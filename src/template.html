@@ -684,6 +684,7 @@ async function carregarModelos() {
 /*EVENTO*/
 // ======================= captura =======================
 let cap = null;
+const AUDIO = {modo: "-", t0: 0, recebido: 0};
 async function iniciar() {
   const st = $("status");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { st.className = "status err"; st.textContent = "Este navegador não deixa capturar o som. Use Chrome ou Edge no PC."; return; }
@@ -701,15 +702,34 @@ async function iniciar() {
     if (!at.length) { stream.getTracks().forEach(t => t.stop()); st.className = "status err"; st.textContent = "Veio sem som. Escolha de novo e marque \"Compartilhar áudio\" (ou Tela inteira + áudio do sistema)."; return; }
     const ac = new AudioContext({sampleRate: SR});
     const src = ac.createMediaStreamSource(new MediaStream(at));
-    const proc = ac.createScriptProcessor(2048, 2, 1);
     const mudo = ac.createGain(); mudo.gain.value = 0;
     const buf = new Float32Array(BUF_N), longo = new Float32Array(EV_N); let escrito = 0, pico = 0, total = 0;
-    proc.onaudioprocess = ev => {
-      const ib = ev.inputBuffer, a = ib.getChannelData(0), b = ib.numberOfChannels > 1 ? ib.getChannelData(1) : a, n = a.length;
+    const receber = (a, b) => {
+      const n = a.length;
       buf.copyWithin(0, n); longo.copyWithin(0, n);
-      for (let i = 0; i < n; i++) { const v = (a[i] + b[i]) / 2; buf[BUF_N - n + i] = v; longo[EV_N - n + i] = v; const x = Math.abs(v); if (x > pico) pico = x; }
-      escrito += n; total += n;
+      for (let i = 0; i < n; i++) { const v = b ? (a[i] + b[i]) / 2 : a[i]; buf[BUF_N - n + i] = v; longo[EV_N - n + i] = v; const x = Math.abs(v); if (x > pico) pico = x; }
+      escrito += n; total += n; AUDIO.recebido += n;
     };
+    // AudioWorklet: o som é juntado no thread de áudio e chega em fila, então nada se perde se a página travar um pouco
+    // (o ScriptProcessor antigo perdia pedaços do som quando a página estava ocupada)
+    let proc = null;
+    try {
+      if (!ac.audioWorklet) throw 0;
+      const cod = `class Junta extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1200);this.n=0;}
+        process(inp){const i=inp[0];if(i&&i.length){const a=i[0],b=i[1]||a;for(let k=0;k<a.length;k++){this.b[this.n++]=(a[k]+b[k])/2;
+        if(this.n===this.b.length){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(1200);this.n=0;}}}return true;}}
+        registerProcessor("junta",Junta);`;
+      const url = URL.createObjectURL(new Blob([cod], {type: "application/javascript"}));
+      await ac.audioWorklet.addModule(url);
+      proc = new AudioWorkletNode(ac, "junta", {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
+      proc.port.onmessage = e => receber(e.data, null);
+      AUDIO.modo = "worklet";
+    } catch (e) {
+      proc = ac.createScriptProcessor(2048, 2, 1);
+      proc.onaudioprocess = ev => { const ib = ev.inputBuffer, a = ib.getChannelData(0); receber(a, ib.numberOfChannels > 1 ? ib.getChannelData(1) : a); };
+      AUDIO.modo = "scriptprocessor";
+    }
+    AUDIO.t0 = performance.now(); AUDIO.recebido = 0;
     src.connect(proc); proc.connect(mudo); mudo.connect(ac.destination);
     // escuta contínua: a cada 0,12 s compara os últimos 1,5 s com as impressões dos sons (como o Shazam)
     const esc = new Escuta();

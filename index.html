@@ -1336,6 +1336,7 @@ window.addEventListener("unhandledrejection", e => registrarErro(`ERRO: ${e.reas
 
 // ======================= captura =======================
 let cap = null;
+const AUDIO = {modo: "-", t0: 0, recebido: 0};
 async function iniciar() {
   const st = $("status");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { st.className = "status err"; st.textContent = "Este navegador não deixa capturar o som. Use Chrome ou Edge no PC."; return; }
@@ -1353,15 +1354,34 @@ async function iniciar() {
     if (!at.length) { stream.getTracks().forEach(t => t.stop()); st.className = "status err"; st.textContent = "Veio sem som. Escolha de novo e marque \"Compartilhar áudio\" (ou Tela inteira + áudio do sistema)."; return; }
     const ac = new AudioContext({sampleRate: SR});
     const src = ac.createMediaStreamSource(new MediaStream(at));
-    const proc = ac.createScriptProcessor(2048, 2, 1);
     const mudo = ac.createGain(); mudo.gain.value = 0;
     const buf = new Float32Array(BUF_N), longo = new Float32Array(EV_N); let escrito = 0, pico = 0, total = 0;
-    proc.onaudioprocess = ev => {
-      const ib = ev.inputBuffer, a = ib.getChannelData(0), b = ib.numberOfChannels > 1 ? ib.getChannelData(1) : a, n = a.length;
+    const receber = (a, b) => {
+      const n = a.length;
       buf.copyWithin(0, n); longo.copyWithin(0, n);
-      for (let i = 0; i < n; i++) { const v = (a[i] + b[i]) / 2; buf[BUF_N - n + i] = v; longo[EV_N - n + i] = v; const x = Math.abs(v); if (x > pico) pico = x; }
-      escrito += n; total += n;
+      for (let i = 0; i < n; i++) { const v = b ? (a[i] + b[i]) / 2 : a[i]; buf[BUF_N - n + i] = v; longo[EV_N - n + i] = v; const x = Math.abs(v); if (x > pico) pico = x; }
+      escrito += n; total += n; AUDIO.recebido += n;
     };
+    // AudioWorklet: o som é juntado no thread de áudio e chega em fila, então nada se perde se a página travar um pouco
+    // (o ScriptProcessor antigo perdia pedaços do som quando a página estava ocupada)
+    let proc = null;
+    try {
+      if (!ac.audioWorklet) throw 0;
+      const cod = `class Junta extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1200);this.n=0;}
+        process(inp){const i=inp[0];if(i&&i.length){const a=i[0],b=i[1]||a;for(let k=0;k<a.length;k++){this.b[this.n++]=(a[k]+b[k])/2;
+        if(this.n===this.b.length){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(1200);this.n=0;}}}return true;}}
+        registerProcessor("junta",Junta);`;
+      const url = URL.createObjectURL(new Blob([cod], {type: "application/javascript"}));
+      await ac.audioWorklet.addModule(url);
+      proc = new AudioWorkletNode(ac, "junta", {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
+      proc.port.onmessage = e => receber(e.data, null);
+      AUDIO.modo = "worklet";
+    } catch (e) {
+      proc = ac.createScriptProcessor(2048, 2, 1);
+      proc.onaudioprocess = ev => { const ib = ev.inputBuffer, a = ib.getChannelData(0); receber(a, ib.numberOfChannels > 1 ? ib.getChannelData(1) : a); };
+      AUDIO.modo = "scriptprocessor";
+    }
+    AUDIO.t0 = performance.now(); AUDIO.recebido = 0;
     src.connect(proc); proc.connect(mudo); mudo.connect(ac.destination);
     // escuta contínua: a cada 0,12 s compara os últimos 1,5 s com as impressões dos sons (como o Shazam)
     const esc = new Escuta();
@@ -1541,12 +1561,16 @@ const Visao = (() => {
   }
   function parar() { pararIntervalo(timer); timer = null; if (video) video.srcObject = null; video = null; ant = null; }
 
+  const ALT_MAX = 800;
   let ocupadoCiclo = false;
   function ciclo() {
     if (ocupadoCiclo || !video || video.readyState < 2 || !video.videoWidth) return;
     ocupadoCiclo = true;
     try {
-      const w = video.videoWidth, h = video.videoHeight;
+      // a grade e o realce rodam numa cópia menor (até 800 px de altura, como nos vídeos de teste): em 1440p/4K o quadro
+      // inteiro levava ~150 ms e travava a página (o som ficava sem ser analisado). O OCR e as fotos usam o vídeo inteiro.
+      const k = Math.min(1, ALT_MAX / video.videoHeight);
+      const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       cx2.drawImage(video, 0, 0, w, h);
       processar(cv);
@@ -1732,11 +1756,17 @@ const Visao = (() => {
     }
     return n >= 10 && ok / n >= min;
   }
+  // fonte em resolução cheia para recortes (OCR, foto): o vídeo, se o quadro processado foi reduzido
+  function cheia(src) {
+    if (video && src === cv && video.videoWidth > cv.width) return {img: video, k: video.videoWidth / cv.width};
+    return {img: src, k: 1};
+  }
   function foto(src, b) {
     try {
       const s = Math.min(1, 140 / b.w), c = document.createElement("canvas");
       c.width = Math.round(b.w * s); c.height = Math.round(b.h * s);
-      c.getContext("2d").drawImage(src, b.x, b.y, b.w, b.h, 0, 0, c.width, c.height);
+      const F = cheia(src);
+      c.getContext("2d").drawImage(F.img, b.x * F.k, b.y * F.k, b.w * F.k, b.h * F.k, 0, 0, c.width, c.height);
       return c.toDataURL("image/jpeg", 0.75);
     } catch (e) { return null; }
   }
@@ -1774,11 +1804,12 @@ const Visao = (() => {
     const x0 = Math.max(0, Math.round(reg.x0)), y0 = Math.max(0, Math.round(reg.y0));
     const x1 = Math.min(src.width, Math.round(reg.x1)), y1 = Math.min(src.height, Math.round(reg.y1));
     if (x1 - x0 < 20 || y1 - y0 < 12) return;
-    const esc = Math.max(1, Math.min(2, 96 / p));
+    const F = cheia(src), kk = F.k;
+    const esc = Math.max(1, Math.min(2, 96 / (p * kk))) * kk;   // pixels do recorte por pixel do quadro processado
     const c = document.createElement("canvas");
     c.width = Math.round((x1 - x0) * esc); c.height = Math.round((y1 - y0) * esc);
     const oc = c.getContext("2d"); oc.imageSmoothingQuality = "high";
-    oc.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+    oc.drawImage(F.img, x0 * kk, y0 * kk, (x1 - x0) * kk, (y1 - y0) * kk, 0, 0, c.width, c.height);
     if (comNomes) ocrOcupado = true; else ocr2Ocupado = true;
     try {
       const t0 = performance.now();
@@ -2127,6 +2158,7 @@ const Visao = (() => {
       `carga em cima: ${hv ? `${hv.cols}x${hv.rows} @${hv.x},${hv.y} ${hv.tipo} ${hv.preco}` : "-"} · S.tipo ${S.tipo} S.preco ${S.preco} S.tam ${S.tam}`,
       `realce agora: ${ultRz ? JSON.stringify({i: ultRz.i, d: ultRz.d, d2: ultRz.d2, base: ultRz.base}) : "-"} níveis: ${(Grade.realce.niveis || []).join(",")}`,
       "cargas: " + mapa.caixas.map(c => `${c.cols}x${c.rows}@${c.x},${c.y + mapa.desloc}:${c.tipo || "?"}:${c.preco || "?"}`).join(" | "),
+      (typeof AUDIO !== "undefined" && AUDIO.t0 ? `áudio: ${AUDIO.modo} · recebido ${Math.round(100 * AUDIO.recebido / ((performance.now() - AUDIO.t0) / 1000 * SR))}% do tempo · vídeo ${video ? video.videoWidth + "x" + video.videoHeight : "-"}` : "áudio: -"),
       `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
       "", ...DIARIO].join("\n");
