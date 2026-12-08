@@ -227,7 +227,6 @@ input{accent-color:#38c6f0}
     <div class="row"><span>Rigor</span><span id="rigorv" class="muted"></span></div>
     <input type="range" id="rigor" min="8" max="40" step="1">
     <div class="muted">Suba se aparecer item errado, desça se ele não reconhecer o som.</div>
-    <label class="sm"><input type="checkbox" id="sem1x1"> Ignorar itens 1x1</label>
     <label class="sm"><input type="checkbox" id="somverm"> Tocar um som baixo quando vier vermelho <button class="btn" id="testesom" style="padding:1px 8px;font-size:11px;margin-left:4px">testar</button></label>
     <div class="muted" style="font-size:12px;margin-top:6px">Atalho: tecla <b>/</b> do teclado numérico = abrir a janela flutuante (com o site em foco).</div>
     <div style="margin-top:12px" class="row">
@@ -355,10 +354,11 @@ function resumo(l) {
 // ======================= estado =======================
 const S = {
   mapa: null, modo: null, tipo: null, preco: null, tam: null,
-  rigorFp: 0.12, sem1x1: true, somVerm: true,
+  rigorFp: 0.12, sem1x1: false, somVerm: true,
   ultimo: null, hist: [],
 };
 try { const v = localStorage.getItem("radar-cfg2"), o = JSON.parse(v || localStorage.getItem("radar-cfg") || "{}"); if (!v) delete o.rigorFp; Object.assign(S, o); } catch (e) {}
+S.sem1x1 = false;   // opção "Ignorar itens 1x1" removida (o pedido foi tirar)
 S.ultimo = null; S.hist = []; S.tam = null;
 function salvar() { try { localStorage.setItem("radar-cfg2", JSON.stringify({mapa:S.mapa,modo:S.modo,rigorFp:S.rigorFp,sem1x1:S.sem1x1,somVerm:S.somVerm})); } catch (e) {} }
 if (!MAPAS[S.mapa]) S.mapa = "Farm";
@@ -419,7 +419,6 @@ function bipVermelho() {
     }
   } catch (e) {}
 }
-$("sem1x1").onchange = e => { S.sem1x1 = e.target.checked; salvar(); atualizarPermitidos(); mostrar(); };
 $("limpar").onclick = () => { S.ultimo = null; S.hist = []; mostrar(); enviarCelular(); };
 
 // itens possíveis agora (sem o som)
@@ -816,7 +815,6 @@ function modoCelular(c) {
 
 // ======================= início =======================
 $("rigor").value = Math.round(S.rigorFp * 100); $("rigorv").textContent = $("rigor").value;
-$("sem1x1").checked = S.sem1x1;
 $("somverm").checked = S.somVerm;
 $("somverm").onchange = e => { S.somVerm = e.target.checked; salvar(); };
 $("testesom").onclick = e => { e.preventDefault(); bipVermelho(); };
