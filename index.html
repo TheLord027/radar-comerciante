@@ -1736,12 +1736,25 @@ const Visao = (() => {
       const o = (y * W + x) * 4; rs.push(d[o]); gs.push(d[o + 1]); bs.push(d[o + 2]);
     }
     if (rs.length < 8) return null;
-    const med = a => a.sort((x, y) => x - y)[a.length >> 1], R = med(rs), G = med(gs), B = med(bs);
-    if (B > G + 8 && R > G + 3 && B >= R - 4) return "roxo";
-    if (B > R + 10 && B > G + 4) return "azul";
-    if (R > G + 18 && R > B + 18 && G < R * 0.55) return "vermelho";
-    if (R > B + 14 && G > B + 6) return "dourado";
-    return null;
+    const med = a => a.sort((x, y) => x - y)[a.length >> 1];
+    const classe = (R, G, B) => {
+      if (B > G + 8 && R > G + 3 && B >= R - 4) return "roxo";
+      if (B > R + 10 && B > G + 4) return "azul";
+      if (R > G + 18 && R > B + 18 && G < R * 0.55) return "vermelho";
+      if (R > B + 14 && G > B + 6) return "dourado";
+      return null;
+    };
+    const c1 = classe(med(rs), med(gs), med(bs));
+    // faixa perto da borda (fora da foto do item revelado, que pode cobrir quase toda a casa)
+    const r2 = [], g2 = [], b2 = [], pon = (tx, ty) => {
+      const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) return;
+      const o = (y * W + x) * 4; r2.push(d[o]); g2.push(d[o + 1]); b2.push(d[o + 2]);
+    };
+    const ix = Math.min(0.12, 6 / Math.max(1, b.w)), iy = Math.min(0.12, 6 / Math.max(1, b.h));
+    for (let t = 0.1; t <= 0.9; t += 0.1) { pon(t, 1 - iy); pon(ix, t); pon(1 - ix, t); }
+    // a borda manda (a foto azulada de um item numa carga roxa enganava a mediana do meio)
+    const c2 = r2.length >= 12 ? classe(med(r2), med(g2), med(b2)) : null;
+    return c2 || c1;
   }
   // cargas coloridas (reveladas pela dica: roxa, azul, dourada, vermelha) mostram as linhas das casas por dentro
   // e eram lidas como vários pedaços. Junta os pedaços vizinhos da mesma cor numa carga só (se der um tamanho válido
@@ -1758,7 +1771,7 @@ const Visao = (() => {
     // casas da carga colorida que a grade não achou (cor escura encostada em casa vazia preta: sem linha clara)
     const coberta = (x, y) => cs.some(c => x > c.x - 4 && x < c.x + c.w + 4 && y > c.y - 4 && y < c.y + c.h + 4);
     for (const g of grupos.values()) {
-      const c0 = cor[g[0]], extra = [];
+      const c0 = cor[g[0]], extra = []; let fotos = 0;
       if (c0) {
         const fila = []; g.forEach(i => { const c = cs[i]; for (let a = 0; a < c.cols; a++) for (let b = 0; b < c.rows; b++) fila.push([c.x + a * p, c.y + b * p]); });
         const vistos = new Set(fila.map(([x, y]) => Math.round(x / 8) + "," + Math.round(y / 8)));
@@ -1769,21 +1782,46 @@ const Visao = (() => {
             if (vistos.has(k)) continue; vistos.add(k);
             if (coberta(nx + p / 2, ny + p / 2)) continue;
             const cel = {x: Math.round(nx), y: Math.round(ny), w: Math.round(p), h: Math.round(p), cols: 1, rows: 1};
-            if (corDe(id, cel) === c0) { extra.push(cel); fila.push([nx, ny]); }
+            const cc = corDe(id, cel);
+            if (cc === c0) { extra.push(cel); fila.push([nx, ny]); continue; }
+            // casa sem cor (a foto do item cobre) entre duas casas da mesma cor: faz parte da carga
+            if (cc == null && fotos < 2) {
+              const cx2 = nx + dx + p / 2, cy2 = ny + dy + p / 2;
+              const doGrupo = g.some(i => { const c = cs[i]; return cx2 > c.x && cx2 < c.x + c.w && cy2 > c.y && cy2 < c.y + c.h; });
+              const alem = {x: Math.round(nx + dx), y: Math.round(ny + dy), w: Math.round(p), h: Math.round(p), cols: 1, rows: 1};
+              if (doGrupo || (!coberta(cx2, cy2) && corDe(id, alem) === c0)) { fotos++; extra.push({...cel, foto: true}); fila.push([nx, ny]); }
+            }
           }
         }
       }
       if (g.length + extra.length < 2) { out.push(cs[g[0]]); continue; }
-      const todos = [...g.map(i => cs[i]), ...extra];
-      const x0 = Math.min(...todos.map(c => c.x)), y0 = Math.min(...todos.map(c => c.y)), x1 = Math.max(...todos.map(c => c.x + c.w)), y1 = Math.max(...todos.map(c => c.y + c.h));
-      const cols = Math.round((x1 - x0) / p), rows = Math.round((y1 - y0) / p);
-      const area = todos.reduce((s, c) => s + c.cols * c.rows, 0);
-      const m = {x: x0, y: y0, w: x1 - x0, h: y1 - y0, cols, rows, mesclada: true, cor: cor[g[0]]};
-      const k = `${x0},${y0},${cols}x${rows}`, v = corVista.get(k);
-      const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
-      corVista.set(k, {n: v && agora - v.t < 1500 ? v.n : 1, t: agora});
-      if (area === cols * rows && Grade.tamOk(m) && firme) { out.push(m); anotar(`carga ${m.cor} ${cols}x${rows} juntada (${g.length} pedaços + ${extra.length} casas)`); }
-      else g.forEach(i => out.push(cs[i]));
+      // junta gulosamente em retângulos cheios (a carga colorida pode encostar noutra da mesma cor, ex.: Papel roxo
+      // em cima de Materiais roxo); as casas cobertas pela foto do item contam como da carga
+      const rest = [...g.map(i => ({...cs[i], peca: true})), ...extra].sort((a2, b2) => b2.cols * b2.rows - a2.cols * a2.rows);
+      const caixa = l => { const x0 = Math.min(...l.map(c => c.x)), y0 = Math.min(...l.map(c => c.y)), x1 = Math.max(...l.map(c => c.x + c.w)), y1 = Math.max(...l.map(c => c.y + c.h));
+        return {x: x0, y: y0, w: x1 - x0, h: y1 - y0, cols: Math.round((x1 - x0) / p), rows: Math.round((y1 - y0) / p), area: l.reduce((s2, c) => s2 + c.cols * c.rows, 0)}; };
+      const tudo = caixa(rest);
+      const inteiro = tudo.area === tudo.cols * tudo.rows;
+      while (rest.length) {
+        const cur = inteiro && Grade.tamOk(tudo) ? rest.splice(0) : [rest.shift()];
+        for (let mudou = true; mudou;) {
+          mudou = false;
+          for (let i = 0; i < rest.length; i++) {
+            const bx = caixa(cur), r = rest[i];
+            if (!(r.x <= bx.x + bx.w + 4 && bx.x <= r.x + r.w + 4 && r.y <= bx.y + bx.h + 4 && bx.y <= r.y + r.h + 4)) continue;
+            const u = caixa([...cur, r]);
+            if (u.area === u.cols * u.rows && u.cols <= 3 && u.rows <= 3) { cur.push(r); rest.splice(i, 1); mudou = true; break; }
+          }
+        }
+        const bx = caixa(cur), pecas = cur.filter(c => c.peca);
+        const m = {x: bx.x, y: bx.y, w: bx.w, h: bx.h, cols: bx.cols, rows: bx.rows, mesclada: true, cor: c0};
+        if (cur.length < 2 || !Grade.tamOk(m) || !pecas.length) { pecas.forEach(c => { const o = {...c}; delete o.peca; out.push(o); }); continue; }
+        const k = `${m.x},${m.y},${m.cols}x${m.rows}`, v = corVista.get(k);
+        const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
+        corVista.set(k, {n: v && agora - v.t < 1500 ? v.n : 1, t: agora});
+        if (firme) { out.push(m); anotar(`carga ${m.cor} ${m.cols}x${m.rows} juntada (${pecas.length} pedaços + ${cur.length - pecas.length} casas)`); }
+        else pecas.forEach(c => { const o = {...c}; delete o.peca; out.push(o); });
+      }
     }
     if (corVista.size > 50) for (const [k, v] of corVista) if (agora - v.t > 5000) corVista.delete(k);
     return out;
