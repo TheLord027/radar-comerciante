@@ -1280,7 +1280,10 @@ class Escuta {
       const a = fp[0], b = fp[1] || {nota: 0, votos: 0};
       const forte = !!a && a.nota >= S.rigorFp && a.votos >= minV && a.nota >= b.nota * 1.6;
       const baixo = !!a && a.votos >= 24 && a.nota >= S.rigorFp * 0.5 && a.nota >= b.nota * 1.9 && a.votos >= b.votos * 4;
-      return {fp, a, b, forte, baixo};
+      // chuva/barulho no jogo: o som do item chega com menos picos (nota baixa), mas ainda muito na frente do 2º.
+      // Vale se muitos votos, bem mais que o 2º, e repetir em duas comparações seguidas
+      const fraco = !!a && a.votos >= (minV === 8 ? 10 : 12) && a.nota >= S.rigorFp * 0.4 && a.votos >= Math.max(1, b.votos) * 5 && a.nota >= b.nota * 1.4;
+      return {fp, a, b, forte, baixo, fraco};
     };
     const t0 = performance.now(), votos = impressoes.votar(janela);
     let v = avaliar(impressoes.melhores(votos, perm), perm ? 8 : 12);
@@ -1288,6 +1291,11 @@ class Escuta {
     // Compara com todos os sons, com a regra mais rígida, para não perder um som claro por causa disso.
     if (perm && !v.forte && !v.baixo) { const v2 = avaliar(impressoes.melhores(votos, null), 12); if (v2.forte || v2.baixo) v = v2; }
     PASSOS.ms = (PASSOS.ms || 0) * 0.9 + (performance.now() - t0) * 0.1;
+    if (!v.forte && !v.baixo && v.fraco) {
+      const ant = this.fracoAnt;
+      this.fracoAnt = {sid: v.a.sid, t: agora};
+      if (ant && ant.sid === v.a.sid && agora - ant.t < 0.4) v.baixo = true;
+    } else if (!v.fraco) this.fracoAnt = null;
     const {fp, a, b, forte, baixo} = v;
     // quase bateu: guarda para o Diagnóstico (assim dá para ver por que um som não foi reconhecido no seu PC)
     if (!forte && !baixo && a && a.votos >= 5) {
