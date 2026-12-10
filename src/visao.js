@@ -182,7 +182,8 @@ const Visao = (() => {
     const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));
     // começo do arrasto: o vermelho aparece primeiro em cima da própria carga que foi pega (é dela o som de pegar,
     // que chega logo depois). Às vezes o realce ainda está na carga do lado (o balão escurece a carga), então guarda esta
-    if (arrastando && !arrAnt) {
+    // (o vermelho some e volta enquanto a carga passa por lugares onde cabe: isso ainda é o mesmo arrasto)
+    if (arrastando && !arrAnt && agora - ultArrasto > 700) {
       let mx = 0, pega = null;
       for (const [c, b] of vis) { const f = fracVermelha(id, b); if (f > mx) { mx = f; pega = c; } }
       if (pega) {
