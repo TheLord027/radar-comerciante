@@ -300,9 +300,21 @@ class Mapa {
       if (a.mesclada) {
         // carga colorida que antes foi lida como vários pedaços: troca os pedaços pela carga inteira
         const dentro = this.caixas.filter(c => sobrepoe(c, a.x, ym, a.w, a.h));
-        if (dentro.length && !(dentro.length === 1 && dentro[0].cols === a.cols && dentro[0].rows === a.rows) && dentro.every(c => c.x >= a.x - 4 && c.y >= ym - 4 && c.x + c.w <= a.x + a.w + 4 && c.y + c.h <= ym + a.h + 4)) {
-          this.caixas = this.caixas.filter(c => !dentro.includes(c));
-          if (dentro.includes(this.ultima)) this.ultima = null;
+        const mesma = dentro.length === 1 && Math.abs(dentro[0].x - a.x) <= 4 && Math.abs(dentro[0].y - ym) <= 4 && dentro[0].cols === a.cols && dentro[0].rows === a.rows;
+        if (dentro.length && !mesma) {
+          // se não couber nas guardadas, a carga colorida foi ARRASTADA para cá (o jogo deixa mudar a carga de lugar):
+          // apaga o que estava aqui e traz o que já se sabia dela (item, foto) do lugar antigo
+          const moveu = !dentro.every(c => c.x >= a.x - 4 && c.y >= ym - 4 && c.x + c.w <= a.x + a.w + 4 && c.y + c.h <= ym + a.h + 4);
+          let velha = null;
+          if (moveu && a.cor) velha = this.caixas.find(c => !dentro.includes(c) && (c.corN || c.cor) === a.cor && c.cols === a.cols && c.rows === a.rows) || null;
+          const tirar = velha ? [...dentro, velha] : dentro;
+          this.caixas = this.caixas.filter(c => !tirar.includes(c));
+          if (tirar.includes(this.ultima)) this.ultima = null;
+          if (velha) {
+            const c = {...velha, x: a.x, y: ym, w: a.w, h: a.h};
+            this.caixas.push(c); novas.push(c); this.versao++;
+            continue;
+          }
         }
       }
       if (this.caixas.some(c => sobrepoe(c, a.x, ym, a.w, a.h))) continue;
@@ -312,7 +324,7 @@ class Mapa {
         const topo = Math.min(...this.caixas.map(c => c.y)), p = this.p || a.w;
         if (ym > topo + 1.6 * p) continue;
       }
-      const c = {x: a.x, y: ym, w: a.w, h: a.h, cols: a.cols, rows: a.rows, tipo: null, preco: null, itens: null, tent: 0};
+      const c = {x: a.x, y: ym, w: a.w, h: a.h, cols: a.cols, rows: a.rows, tipo: null, preco: null, itens: null, tent: 0, cor: a.cor || null};
       this.caixas.push(c); novas.push(c);
     }
     if (novas.length) this.versao++;

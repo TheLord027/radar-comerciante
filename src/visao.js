@@ -263,7 +263,34 @@ const Visao = (() => {
     const pai = cs.map((_, i) => i), raiz = i => pai[i] === i ? i : (pai[i] = raiz(pai[i]));
     const enc = (a, b) => a.x <= b.x + b.w + 4 && b.x <= a.x + a.w + 4 && a.y <= b.y + b.h + 4 && b.y <= a.y + a.h + 4 &&
       (Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 8 || Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 8);
+    // pedaço sem cor (a foto do item cobre a casa e a grade achou ele separado) entre dois pedaços da mesma cor,
+    // um de cada lado: é parte da mesma carga colorida
+    cs.forEach((c, i) => {
+      if (cor[i] || c.cols * c.rows > 2) return;
+      const viz = cs.map((d, j) => j !== i && cor[j] && enc(c, d) ? j : -1).filter(j => j >= 0);
+      for (const j of viz) for (const k of viz) {
+        if (cor[j] !== cor[k]) continue;
+        const a2 = cs[j], b2 = cs[k];
+        const lados = Math.abs(a2.x + a2.w - c.x) <= 6 && Math.abs(b2.x - (c.x + c.w)) <= 6;
+        const cimaBaixo = Math.abs(a2.y + a2.h - c.y) <= 6 && Math.abs(b2.y - (c.y + c.h)) <= 6;
+        if (lados || cimaBaixo) { cor[i] = cor[j]; return; }
+      }
+    });
     for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) if (cor[i] && cor[i] === cor[j] && enc(cs[i], cs[j])) pai[raiz(i)] = raiz(j);
+    // dois pedaços da mesma cor com uma casa no meio que a grade não achou (a foto do item cobre e apaga as linhas):
+    // são a mesma carga. O resto (as casas da foto) entra pela busca de casas logo abaixo
+    const cobertaJa = (x, y) => cs.some(c => x > c.x - 4 && x < c.x + c.w + 4 && y > c.y - 4 && y < c.y + c.h + 4);
+    for (let i = 0; i < cs.length; i++) for (let j = 0; j < cs.length; j++) {
+      if (i === j || !cor[i] || cor[i] !== cor[j] || raiz(i) === raiz(j)) continue;
+      const a2 = cs[i], b2 = cs[j];
+      const h = Math.abs(b2.x - (a2.x + a2.w) - p) <= 6 && Math.min(a2.y + a2.h, b2.y + b2.h) - Math.max(a2.y, b2.y) > 8;
+      const v = Math.abs(b2.y - (a2.y + a2.h) - p) <= 6 && Math.min(a2.x + a2.w, b2.x + b2.w) - Math.max(a2.x, b2.x) > 8;
+      if (!h && !v) continue;
+      const gx = h ? a2.x + a2.w + p / 2 : Math.max(a2.x, b2.x) + p / 2, gy = h ? Math.max(a2.y, b2.y) + p / 2 : a2.y + a2.h + p / 2;
+      if (cobertaJa(gx, gy)) continue;
+      if (corDe(id, {x: Math.round(gx - p / 2), y: Math.round(gy - p / 2), w: Math.round(p), h: Math.round(p), cols: 1, rows: 1}) != null) continue;
+      pai[raiz(i)] = raiz(j);
+    }
     const grupos = new Map(); cs.forEach((_, i) => { const r = raiz(i); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(i); });
     const out = [], agora = performance.now();
     // casas da carga colorida que a grade não achou (cor escura encostada em casa vazia preta: sem linha clara)
