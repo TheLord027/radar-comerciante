@@ -60,7 +60,8 @@ const Visao = (() => {
   let hover = null;          // {c, t} carga com o mouse em cima
   let pendente = null;       // balão lido cuja carga ainda não está no mapa
   let pip = null;            // janela flutuante
-  let ultArrasto = 0;
+  let ultArrasto = 0, arrAnt = false;
+  const PEGAS = [];          // começo de cada arrasto: {c: carga pega, t}
   let pedido = null;         // {c, quando, tent} ler o balão desta carga
   let hoverRealce = 0;       // quando a carga em cima foi achada pelo realce (clareada)
   let status = "";
@@ -179,6 +180,18 @@ const Visao = (() => {
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
     const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));
+    // começo do arrasto: o vermelho aparece primeiro em cima da própria carga que foi pega (é dela o som de pegar,
+    // que chega logo depois). Às vezes o realce ainda está na carga do lado (o balão escurece a carga), então guarda esta
+    if (arrastando && !arrAnt) {
+      let mx = 0, pega = null;
+      for (const [c, b] of vis) { const f = fracVermelha(id, b); if (f > mx) { mx = f; pega = c; } }
+      if (pega) {
+        PEGAS.push({c: pega, t: agora}); if (PEGAS.length > 20) PEGAS.shift();
+        if (!hover || hover.c !== pega) trocarHover(pega, agora);
+        anotar(`arrasto começou: carga ${pega.cols}x${pega.rows} @${pega.x},${pega.y}`);
+      }
+    }
+    arrAnt = arrastando;
     if (arrastando) { ultArrasto = agora; if (hover) hover.t = agora; }
     if (rz && rz.i >= 0 && agora - ultArrasto > 400) trocarHover(vis[rz.i][0], agora);
     const area = areaGrid(img.w, img.h);
@@ -353,14 +366,15 @@ const Visao = (() => {
     if (corVista.size > 50) for (const [k, v] of corVista) if (agora - v.t > 5000) corVista.delete(k);
     return out;
   }
-  function vermelha(id, b, min = 0.5) {
+  function vermelha(id, b, min = 0.5) { return fracVermelha(id, b) >= min; }
+  function fracVermelha(id, b) {
     const d = id.data, W = id.width, H = id.height;
     let ok = 0, n = 0;
     for (let ty = 0.3; ty <= 0.9; ty += 0.15) for (let tx = 0.15; tx <= 0.85; tx += 0.14) {
       const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) continue;
       const o = (y * W + x) * 4; n++; if (d[o] >= 45 && d[o] > 2 * d[o + 1] && d[o] > 2 * d[o + 2]) ok++;
     }
-    return n >= 10 && ok / n >= min;
+    return n >= 10 ? ok / n : 0;
   }
   // fonte em resolução cheia para recortes (OCR, foto): o vídeo, se o quadro processado foi reduzido
   function cheia(src) {
@@ -521,6 +535,8 @@ const Visao = (() => {
   // histórico de qual carga estava com o mouse em cima (para o som, que chega um pouco depois)
   const HIST = [];
   function caixaEm(t) {
+    // perto do começo de um arrasto, a carga é a que ficou vermelha (a que foi pega)
+    for (let k = PEGAS.length - 1; k >= 0; k--) if (t >= PEGAS[k].t - 600 && t <= PEGAS[k].t + 800 && mapa.caixas.includes(PEGAS[k].c)) return PEGAS[k].c;
     for (let k = HIST.length - 1; k >= 0; k--) if (HIST[k].t <= t) return t - HIST[k].fim < 12000 ? HIST[k].c : null;
     return HIST.length && HIST[0].t - t < 400 ? HIST[0].c : null;
   }
@@ -542,6 +558,22 @@ const Visao = (() => {
     const novo = {c, hora: Date.now(), ...info};
     if (e) Object.assign(e, novo); else { e = {id: Date.now() + "-" + Math.floor(Math.random() * 1e6), ...novo}; VISITA.push(e); }
     salvarLucro(e);
+    mapa.versao++;
+  }
+
+  function visitaDe(c) { const e = VISITA.find(v => v.c === c); return e ? {...e} : null; }
+  // volta a carga para como estava antes do último som (o som era de outra carga, arrastada)
+  function desfazer(c) {
+    const a = c && c.antes; if (!a) return;
+    c.itens = a.itens; c.som = a.som; c.nota = a.nota; c.antes = null;
+    const k = VISITA.findIndex(v => v.c === c);
+    if (k >= 0) {
+      const e = VISITA[k];
+      if (a.visita) Object.assign(e, a.visita);
+      else { VISITA.splice(k, 1); const j = LUCRO.findIndex(r => r.id === e.id); if (j >= 0 && LUCRO[j].item == null) { LUCRO.splice(j, 1); gravarLucro(); } }
+    }
+    if (mapa.ultima === c) mapa.ultima = null;
+    anotar(`arrasto: item tirado da carga ${c.cols}x${c.rows} @${c.x},${c.y}`);
     mapa.versao++;
   }
 
@@ -1097,7 +1129,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {__rz: () => ultRz, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();

@@ -1357,12 +1357,18 @@ class Escuta {
     // resto do mesmo som, ou o som de soltar (vem uns 2-3 s depois do de pegar, e o mouse já está em outro lugar)
     // (só ignora se for a MESMA carga; outra carga com o mesmo som conta normalmente)
     const u = this.ult.get(a.sid);
-    if (u && (agora - u.t < 0.9 || (agora - u.t < 4.5 && u.cx === info.cx))) return null;
+    if (u && (agora - u.t < 0.9 || (agora - u.t < 4.5 && u.cx === info.cx))) { if (agora - u.t >= 0.9 && !u.solto) { u.solto = true; u.soltoT = agora; } return null; }
+    // o som de soltar continua tocando e o mouse já foi para a carga do lado: ainda é o mesmo som
+    if (u && u.solto && agora - u.soltoT < 0.9 && !(Visao.ultimaPega > u.soltoT * 1000)) return null;
     // logo depois de um resultado, outro som só vale se for bem mais forte (aí corrige a mesma carga)
     if (perto && a.nota < this.ultNota * 1.3) return null;
-    this.ult.set(a.sid, {t: agora, cx: info.cx}); this.ultT = agora; this.ultNota = a.nota; this.ultInfo = info;
+    // ARRASTO: o mesmo som de novo logo depois, mas em OUTRA carga, sem um arrasto novo no meio = o som de soltar da mesma carga. Quem foi pega
+    // é a carga onde ela foi solta (no pegar o mouse ainda podia estar marcado na carga do lado): o item vai para esta,
+    // e a outra volta a ser como era
+    const moveDe = u && !u.solto && !u.par && u.cx && info.cx && u.cx !== info.cx && agora - u.t < 3.2 && !(Visao.ultimaPega > u.t * 1000 + 400) ? u.cx : null;
+    this.ult.set(a.sid, {t: agora, cx: info.cx, par: !!moveDe}); this.ultT = agora; this.ultNota = a.nota; this.ultInfo = info;
     const regra = forte ? "forte" : v.fraco && !(a.votos >= 24 && a.nota >= S.rigorFp * 0.5) ? "fraco" : "baixo";
-    return {res: {r: {sid: a.sid, nota: a.nota, votos: a.votos, regra, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto};
+    return {res: {r: {sid: a.sid, nota: a.nota, votos: a.votos, regra, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto, moveDe};
   }
 }
 
@@ -1526,7 +1532,7 @@ async function iniciar() {
         const ev = esc.passo(agora, jan, contextoEm);
         if (ev) {
           guardarGravacao(ev.clip, ev.res, ev.info);
-          achou(ev.res.r, {...ev.info, clip: ev.clip});
+          achou(ev.res.r, {...ev.info, clip: ev.clip, moveDe: ev.moveDe});
           st.className = "status ok"; st.textContent = "Ouvindo o jogo.";
         }
       } finally { ocupado = false; }
@@ -1573,10 +1579,17 @@ function achou(r, ev = null) {
     registrarErro(`SOM NÃO BATE COM A CARGA: som ${r.sid} (nota ${Math.round(r.nota * 100)}) · carga lida: ${ctx.tipo != null ? TIPOS[ctx.tipo] : "?"} ${ctx.preco || "?"} ${ctx.tam ? ctx.tam.join("x") : "?"}`);
     if (ev && ev.clip) salvarArquivo(`erro_${new Date().toTimeString().slice(0, 8).replace(/:/g, "")}_som${r.sid}.wav`, wav(ev.clip), true);
   }
+  // som de soltar de uma carga arrastada: tira o item da carga onde o som de pegar caiu (só se o som couber
+  // nesta carga; se não couber, o mouse é que está marcado errado e o de pegar estava certo)
+  if (ev && ev.moveDe && ev.moveDe !== cx) {
+    if (res.lista.length) Visao.desfazer(ev.moveDe);
+    else return;
+  }
   // a carga já tem um item achado com som mais forte: um som diferente e mais fraco depois (de outra carga, ruído)
   // não apaga o que já estava certo
   const manter = cx && cx.som != null && cx.som !== r.sid && cx.nota != null && r.nota < cx.nota && cx.itens && cx.itens.length && res.lista.length;
   if (cx && !manter) {
+    cx.antes = {itens: cx.itens || null, som: cx.som ?? null, nota: cx.nota ?? null, visita: Visao.visitaDe(cx)};
     cx.itens = res.lista.slice(0, 4); cx.som = r.sid; cx.nota = r.nota;
     const rr = resumo(res.lista);
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
@@ -1664,7 +1677,8 @@ const Visao = (() => {
   let hover = null;          // {c, t} carga com o mouse em cima
   let pendente = null;       // balão lido cuja carga ainda não está no mapa
   let pip = null;            // janela flutuante
-  let ultArrasto = 0;
+  let ultArrasto = 0, arrAnt = false;
+  const PEGAS = [];          // começo de cada arrasto: {c: carga pega, t}
   let pedido = null;         // {c, quando, tent} ler o balão desta carga
   let hoverRealce = 0;       // quando a carga em cima foi achada pelo realce (clareada)
   let status = "";
@@ -1783,6 +1797,18 @@ const Visao = (() => {
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
     const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));
+    // começo do arrasto: o vermelho aparece primeiro em cima da própria carga que foi pega (é dela o som de pegar,
+    // que chega logo depois). Às vezes o realce ainda está na carga do lado (o balão escurece a carga), então guarda esta
+    if (arrastando && !arrAnt) {
+      let mx = 0, pega = null;
+      for (const [c, b] of vis) { const f = fracVermelha(id, b); if (f > mx) { mx = f; pega = c; } }
+      if (pega) {
+        PEGAS.push({c: pega, t: agora}); if (PEGAS.length > 20) PEGAS.shift();
+        if (!hover || hover.c !== pega) trocarHover(pega, agora);
+        anotar(`arrasto começou: carga ${pega.cols}x${pega.rows} @${pega.x},${pega.y}`);
+      }
+    }
+    arrAnt = arrastando;
     if (arrastando) { ultArrasto = agora; if (hover) hover.t = agora; }
     if (rz && rz.i >= 0 && agora - ultArrasto > 400) trocarHover(vis[rz.i][0], agora);
     const area = areaGrid(img.w, img.h);
@@ -1957,14 +1983,15 @@ const Visao = (() => {
     if (corVista.size > 50) for (const [k, v] of corVista) if (agora - v.t > 5000) corVista.delete(k);
     return out;
   }
-  function vermelha(id, b, min = 0.5) {
+  function vermelha(id, b, min = 0.5) { return fracVermelha(id, b) >= min; }
+  function fracVermelha(id, b) {
     const d = id.data, W = id.width, H = id.height;
     let ok = 0, n = 0;
     for (let ty = 0.3; ty <= 0.9; ty += 0.15) for (let tx = 0.15; tx <= 0.85; tx += 0.14) {
       const x = Math.round(b.x + b.w * tx), y = Math.round(b.y + b.h * ty); if (y < 0 || y >= H || x < 0 || x >= W) continue;
       const o = (y * W + x) * 4; n++; if (d[o] >= 45 && d[o] > 2 * d[o + 1] && d[o] > 2 * d[o + 2]) ok++;
     }
-    return n >= 10 && ok / n >= min;
+    return n >= 10 ? ok / n : 0;
   }
   // fonte em resolução cheia para recortes (OCR, foto): o vídeo, se o quadro processado foi reduzido
   function cheia(src) {
@@ -2125,6 +2152,8 @@ const Visao = (() => {
   // histórico de qual carga estava com o mouse em cima (para o som, que chega um pouco depois)
   const HIST = [];
   function caixaEm(t) {
+    // perto do começo de um arrasto, a carga é a que ficou vermelha (a que foi pega)
+    for (let k = PEGAS.length - 1; k >= 0; k--) if (t >= PEGAS[k].t - 600 && t <= PEGAS[k].t + 800 && mapa.caixas.includes(PEGAS[k].c)) return PEGAS[k].c;
     for (let k = HIST.length - 1; k >= 0; k--) if (HIST[k].t <= t) return t - HIST[k].fim < 12000 ? HIST[k].c : null;
     return HIST.length && HIST[0].t - t < 400 ? HIST[0].c : null;
   }
@@ -2146,6 +2175,22 @@ const Visao = (() => {
     const novo = {c, hora: Date.now(), ...info};
     if (e) Object.assign(e, novo); else { e = {id: Date.now() + "-" + Math.floor(Math.random() * 1e6), ...novo}; VISITA.push(e); }
     salvarLucro(e);
+    mapa.versao++;
+  }
+
+  function visitaDe(c) { const e = VISITA.find(v => v.c === c); return e ? {...e} : null; }
+  // volta a carga para como estava antes do último som (o som era de outra carga, arrastada)
+  function desfazer(c) {
+    const a = c && c.antes; if (!a) return;
+    c.itens = a.itens; c.som = a.som; c.nota = a.nota; c.antes = null;
+    const k = VISITA.findIndex(v => v.c === c);
+    if (k >= 0) {
+      const e = VISITA[k];
+      if (a.visita) Object.assign(e, a.visita);
+      else { VISITA.splice(k, 1); const j = LUCRO.findIndex(r => r.id === e.id); if (j >= 0 && LUCRO[j].item == null) { LUCRO.splice(j, 1); gravarLucro(); } }
+    }
+    if (mapa.ultima === c) mapa.ultima = null;
+    anotar(`arrasto: item tirado da carga ${c.cols}x${c.rows} @${c.x},${c.y}`);
     mapa.versao++;
   }
 
@@ -2701,7 +2746,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {__rz: () => ultRz, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();

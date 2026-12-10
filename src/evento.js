@@ -205,12 +205,18 @@ class Escuta {
     // resto do mesmo som, ou o som de soltar (vem uns 2-3 s depois do de pegar, e o mouse já está em outro lugar)
     // (só ignora se for a MESMA carga; outra carga com o mesmo som conta normalmente)
     const u = this.ult.get(a.sid);
-    if (u && (agora - u.t < 0.9 || (agora - u.t < 4.5 && u.cx === info.cx))) return null;
+    if (u && (agora - u.t < 0.9 || (agora - u.t < 4.5 && u.cx === info.cx))) { if (agora - u.t >= 0.9 && !u.solto) { u.solto = true; u.soltoT = agora; } return null; }
+    // o som de soltar continua tocando e o mouse já foi para a carga do lado: ainda é o mesmo som
+    if (u && u.solto && agora - u.soltoT < 0.9 && !(Visao.ultimaPega > u.soltoT * 1000)) return null;
     // logo depois de um resultado, outro som só vale se for bem mais forte (aí corrige a mesma carga)
     if (perto && a.nota < this.ultNota * 1.3) return null;
-    this.ult.set(a.sid, {t: agora, cx: info.cx}); this.ultT = agora; this.ultNota = a.nota; this.ultInfo = info;
+    // ARRASTO: o mesmo som de novo logo depois, mas em OUTRA carga, sem um arrasto novo no meio = o som de soltar da mesma carga. Quem foi pega
+    // é a carga onde ela foi solta (no pegar o mouse ainda podia estar marcado na carga do lado): o item vai para esta,
+    // e a outra volta a ser como era
+    const moveDe = u && !u.solto && !u.par && u.cx && info.cx && u.cx !== info.cx && agora - u.t < 3.2 && !(Visao.ultimaPega > u.t * 1000 + 400) ? u.cx : null;
+    this.ult.set(a.sid, {t: agora, cx: info.cx, par: !!moveDe}); this.ultT = agora; this.ultNota = a.nota; this.ultInfo = info;
     const regra = forte ? "forte" : v.fraco && !(a.votos >= 24 && a.nota >= S.rigorFp * 0.5) ? "fraco" : "baixo";
-    return {res: {r: {sid: a.sid, nota: a.nota, votos: a.votos, regra, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto};
+    return {res: {r: {sid: a.sid, nota: a.nota, votos: a.votos, regra, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto, moveDe};
   }
 }
 
