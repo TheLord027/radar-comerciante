@@ -160,6 +160,8 @@ function contextoEm(t) {
   return {cx: c, ctx, perm: permitidosDe(ctx)};
 }
 const QUASE = [], PASSOS = {n: 0, t0: performance.now()};
+// último som claro que não bateu com nenhum item (carga com o mouse em cima): a janela mostra "Som não reconhecido"
+const NAOREC = {hora: 0};
 class Escuta {
   constructor() { this.ult = new Map(); this.ultT = -9; this.ultNota = 0; this.ultInfo = null; }
   // devolve um evento ({res, info, clip}) assim que o som bate (sem esperar o som acabar), ou null
@@ -196,6 +198,7 @@ class Escuta {
     if (!forte && !baixo && a && a.votos >= 5) {
       QUASE.push(`${new Date().toLocaleTimeString("pt-BR")} som ${a.sid} nota ${Math.round(a.nota * 100)} votos ${a.votos} · 2º som ${b.sid || "-"} nota ${Math.round(b.nota * 100)} votos ${b.votos} · carga ${info.cx ? info.cx.cols + "x" + info.cx.rows + " " + (info.cx.tipo || "?") + " " + (info.cx.preco || "?") : "-"} · volume ${mx.toFixed(3)}`);
       if (QUASE.length > 80) QUASE.shift();
+      if (info.cx && a.votos >= 10) { NAOREC.hora = Date.now(); NAOREC.nota = a.nota; NAOREC.votos = a.votos; }
     }
     PASSOS.n++;
     if (!forte && !baixo) return null;
@@ -206,7 +209,8 @@ class Escuta {
     // logo depois de um resultado, outro som só vale se for bem mais forte (aí corrige a mesma carga)
     if (perto && a.nota < this.ultNota * 1.3) return null;
     this.ult.set(a.sid, {t: agora, cx: info.cx}); this.ultT = agora; this.ultNota = a.nota; this.ultInfo = info;
-    return {res: {r: {sid: a.sid, nota: a.nota, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto};
+    const regra = forte ? "forte" : v.fraco && !(a.votos >= 24 && a.nota >= S.rigorFp * 0.5) ? "fraco" : "baixo";
+    return {res: {r: {sid: a.sid, nota: a.nota, votos: a.votos, regra, metodo: "fingerprint"}, fp: fp.slice(0, 3), co: []}, info, clip: janela.slice(), correcao: perto};
   }
 }
 

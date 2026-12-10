@@ -671,22 +671,59 @@ const Visao = (() => {
     if (!video || !mapa.caixas.length || !mapa.visivel) return 1;
     return caixaAtual() ? 3 : 2;
   }
+  // força do som do último resultado: forte / média / fraca, nota e quantos pontos bateram
+  function forcaHtml(nota, votos, nivel) {
+    const cor = {forte: "#3fbf7f", média: "#e8b53a", fraca: "#e5534b"}[nivel];
+    return `<div class="etp-forca"><span>Força do som</span><div class="fb"><i style="width:${Math.max(4, Math.min(100, Math.round(nota / 0.45 * 100)))}%;background:${cor}"></i></div><span class="ft" style="color:${cor}">${nivel} · ${Math.round(nota * 100)}% · bateu ${votos}x</span></div>`;
+  }
+  function nivelForca(u) { return u.regra !== "forte" ? "fraca" : u.nota >= 0.25 ? "forte" : "média"; }
+  // "Som não reconhecido": som claro na carga com o mouse, sem resultado depois dele (espera 1,2 s para não piscar)
+  function naoReconhecido() {
+    const t = typeof NAOREC !== "undefined" ? NAOREC.hora : 0, agora = Date.now();
+    return t && agora - t > 1200 && agora - t < 5000 && !(S.ultimo && S.ultimo.hora >= t - 300);
+  }
   function painelHtml() {
-    const e = etapaAtual(), u = S.ultimo;
+    const nr = naoReconhecido();
+    const e = nr ? 3 : etapaAtual(), u = S.ultimo;
     const nomes = ["Vendedor", "Arrastar", "Som", "Item"];
-    let tit, sub = "";
-    if (e === 1) { tit = video ? "Procurando o Comerciante..." : "Clique em Ouvir o jogo"; sub = video ? "Abra o Comerciante no jogo" : "e escolha a janela do jogo"; }
+    let tit, sub = "", lin = "";
+    if (nr) { tit = '<span class="nrec">Som não reconhecido</span>'; lin = forcaHtml(NAOREC.nota || 0, NAOREC.votos || 0, "fraca"); }
+    else if (e === 1) { tit = video ? "Procurando o Comerciante..." : "Clique em Ouvir o jogo"; sub = video ? "Abra o Comerciante no jogo" : "e escolha a janela do jogo"; }
     else if (e === 2) { tit = "Passe o mouse numa carga"; sub = "Depois é só arrastar"; }
     else if (e === 3) { const c = caixaAtual(); tit = "Arraste a carga"; sub = "Ouvindo o som" + (c && c.tipo ? ` · ${nomeTipo(c.tipo)}${c.preco ? " " + (c.preco >= 1000 ? c.preco / 1000 + "K" : c.preco) : ""}` : ""); }
-    else { const top = u.lista[0], r = resumo(u.lista); tit = top ? `${nomeItem(top[0])} ${pct(top[1])}` : `Som ${u.som}`; sub = `vermelho ${pct(r.red)}${u.preco ? ` · retorno ${Math.round(r.ev / u.preco * 100)}%` : ""} · passe na próxima carga`; }
-    return `<div class="etp e${e}"><div class="etp-passos">${nomes.map((n, k) => `<span class="${k + 1 < e ? "ok" : k + 1 === e ? "on" : ""}"><i>${k + 1 < e ? "✓" : k + 1}</i>${n}</span>`).join("")}</div>
-      <div class="etp-tit">${e === 3 ? '<span class="onda"><b></b><b></b><b></b><b></b></span>' : ""}${tit}</div><div class="etp-sub">${sub}</div>${e === 3 ? '<div class="etp-barra"><b></b></div>' : ""}</div>
+    else {
+      const r = resumo(u.lista), semTam = !u.tamCx && u.porTam;
+      const maxR = semTam ? Math.max(...u.porTam.map(x => x[1])) : r.red;
+      const vr = u.lista.length || semTam ? `<b class="${maxR >= 0.05 ? "rv" : "ok"}">${semTam ? "até " : ""}${pct(maxR)}</b>` : "<b>–</b>";
+      const rt = u.preco && u.lista.length ? `<b class="ok">${Math.round(r.ev / u.preco * 100)}%</b>` : "<b>?</b>";
+      tit = `<span class="som">Som ${u.som}</span><span class="vr">vermelho ${vr} · retorno ${rt}</span>`;
+      lin = forcaHtml(u.nota, u.votos || 0, nivelForca(u));
+    }
+    const passos = nomes.map((n, k) => {
+      if (nr && k === 2) return `<span class="no"><i>✕</i>${n}</span>`;
+      return `<span class="${k + 1 < e ? "ok" : k + 1 === e && !nr ? "on" : ""}"><i>${k + 1 < e ? "✓" : k + 1}</i>${n}</span>`;
+    }).join("");
+    return `<div class="etp e${e}${nr ? " nr" : ""}"><div class="etp-passos">${passos}</div>
+      <div class="etp-tit${e === 4 || nr ? " lin" : ""}">${e === 3 && !nr ? '<span class="onda"><b></b><b></b><b></b><b></b></span>' : ""}${tit}</div>${sub ? `<div class="etp-sub">${sub}</div>` : ""}${e === 3 && !nr ? '<div class="etp-barra"><b></b></div>' : ""}${lin}</div>
       <div class="etp-leg"><span>GRID ${mapa.caixas.length ? "SALVO" : "—"}</span><span><i style="background:#5fd16a"></i>incomum <i style="background:#5aa9ff"></i>rara</span></div>`;
+  }
+  // aviso de vermelho à direita: só nos sons que têm item vermelho, por uns segundos depois do resultado
+  let ladoFechado = 0;
+  function ladoVisivel() {
+    const u = S.ultimo;
+    return !!(u && u.porTam && u.porTam.some(x => x[1] > 0) && Date.now() - u.hora < 10000 && ladoFechado !== u.hora);
+  }
+  function ladoHtml() {
+    if (!ladoVisivel()) return "";
+    const u = S.ultimo, mx = Math.max(...u.porTam.map(x => x[1]));
+    const melhores = u.porTam.filter(x => x[1] >= mx - 1e-6).map(x => x[0]);
+    const chips = u.porTam.map(([t, p]) => `<span class="lchip${p >= 0.5 ? " r" : p >= 0.05 ? " m" : ""}${t === u.tamCx ? " aqui" : ""}">${t} <em>–</em> ${pct(p)}</span>`).join("");
+    return `<div class="lado"><button class="lx" id="plado" title="Fechar">✕</button><div class="lverm">VERMELHO, se a carga for ${melhores.join(" ou ")}</div><div class="lchips">${chips}</div></div>`;
   }
   let ultVer = -1, ultHover = null, ultUlt = null;
   function desenhar(forcar) {
     const hv = caixaAtual();
-    const chave = mapa.versao + "|" + mapa.visivel + "|" + status + "|" + (S.ultimo && S.ultimo.hora) + "|" + etapaAtual();
+    const chave = mapa.versao + "|" + mapa.visivel + "|" + status + "|" + (S.ultimo && S.ultimo.hora) + "|" + etapaAtual() + "|" + naoReconhecido() + "|" + ladoVisivel();
     if (!forcar && chave === ultVer && hv === ultHover) return;
     ultVer = chave; ultHover = hv;
     const el = $("mapa1");
@@ -696,7 +733,12 @@ const Visao = (() => {
     if (pip && !pip.closed) {
       const d = pip.document.getElementById("pmapa");
       const vh = visitaHtml(true);
-      d.innerHTML = painelHtml() + htmlMapa(pip.innerWidth - 20) + (vh ? `<div class="pvis"><div class="row"><h3>RESUMO DA VISITA</h3><button class="btn" id="plvis">Limpar resumo</button></div>${vh}</div>` : "");
+      // janela larga: o aviso de vermelho fica numa coluna à direita (vazia quando não tem aviso).
+      // janela estreita: o aviso aparece embaixo dos passos
+      const largo = pip.innerWidth >= 560, lado = ladoHtml(), wEsq = largo ? Math.min(420, pip.innerWidth - 290) : pip.innerWidth - 20;
+      const esq = painelHtml() + (!largo ? lado : "") + htmlMapa(wEsq) + (vh ? `<div class="pvis"><div class="row"><h3>RESUMO DA VISITA</h3><button class="btn" id="plvis">Limpar resumo</button></div>${vh}</div>` : "");
+      const tp = pip.document.querySelector(".ptopo"); if (tp) tp.style.width = largo ? wEsq + "px" : "";
+      d.innerHTML = largo ? `<div class="pcols"><div class="pesq" style="width:${wEsq}px">${esq}</div><div class="pdir">${lado}</div></div>` : esq;
     }
   }
 
@@ -704,9 +746,9 @@ const Visao = (() => {
     try {
       if (pip && !pip.closed) { pip.focus(); return; }
       if ("documentPictureInPicture" in window) {
-        pip = await documentPictureInPicture.requestWindow({width: 380, height: 520});
+        pip = await documentPictureInPicture.requestWindow({width: 680, height: 560});
       } else {
-        pip = window.open("", "radar-mapa", "width=380,height=540");
+        pip = window.open("", "radar-mapa", "width=680,height=580");
         if (!pip) return;
         pip.document.write("<!doctype html><html><head><meta charset=utf-8></head><body></body></html>"); pip.document.close();
       }
@@ -714,11 +756,11 @@ const Visao = (() => {
       doc.title = "Mapa do Comerciante";
       for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
       doc.documentElement.classList.add("pip");
-      doc.body.innerHTML = `<div class="row ptopo"><b>RADAR <span>do Comerciante</span></b><span><button class="btn" id="pdiag" title="Salva uma imagem e um relatório para mandar ao Claude">Diagnóstico</button> <button class="btn" id="plimpar" title="Apaga só o mapa do mercador">Limpar mapa</button></span></div><div id="pmapa"></div>`;
+      doc.body.innerHTML = `<div class="row ptopo"><b>RADAR</b><span><button class="btn" id="pdiag" title="Salva uma imagem e um relatório para mandar ao Claude">Diagnóstico</button> <button class="btn" id="plimpar" title="Apaga só o mapa do mercador">Limpar mapa</button></span></div><div id="pmapa"></div>`;
       doc.getElementById("plimpar").onclick = () => limparTudo();
       doc.getElementById("pdiag").onclick = () => diagnostico();
       doc.addEventListener("keydown", e => atalho(e));
-      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#plvis")) limparVisita(); const b = e.target.closest("[data-conf]"); if (b) confirmar(b.dataset.conf, b.dataset.item); });
+      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#plvis")) limparVisita(); if (e.target.closest("#plado")) { ladoFechado = S.ultimo && S.ultimo.hora; desenhar(true); } const b = e.target.closest("[data-conf]"); if (b) confirmar(b.dataset.conf, b.dataset.item); });
       pip.addEventListener("resize", () => desenhar(true));
       pip.addEventListener("pagehide", () => { pip = null; });
       desenhar(true);
@@ -745,7 +787,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {__rz: () => ultRz, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {__rz: () => ultRz, ladoHtml, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();
