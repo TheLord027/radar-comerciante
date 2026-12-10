@@ -767,12 +767,14 @@ const Visao = (() => {
     try { localStorage.setItem("radar-venda", JSON.stringify(VENDAS)); } catch (e) {}
   }
   function melhorVenda(v) {
-    const i = ITENS[v.id], ganho = v.m - v.c;
+    const i = ITENS[v.id];
+    if (v.m == null) return {i, ganho: null, onde: "SEM PREÇO"};
+    const ganho = v.m - v.c;
     return {i, ganho, onde: ganho >= (VENDA_LIM[i.rarity] || 1e12) ? "MERCADO" : "CONTATO"};
   }
   // botão laranja "Lista no mercado" com os dois botões cinza do contato à esquerda
   function acharBotaoVenda(id) {
-    const d = id.data, W = id.width, H = id.height, minRun = Math.max(60, W * 0.12);
+    const d = id.data, W = id.width, H = id.height, minRun = Math.max(60, W * 0.07);
     const lar = o => d[o] >= 150 && d[o] - d[o + 1] >= 70 && d[o + 1] >= 45 && d[o + 1] - d[o + 2] >= 15 && d[o + 2] <= 90;
     const linhas = [];
     for (let y = Math.round(H * 0.2); y < H; y += 2) {
@@ -800,7 +802,7 @@ const Visao = (() => {
       if (x < 0) continue; const o = (ym * W + x) * 4; n++;
       if (d[o] >= 105 && d[o] <= 220 && Math.abs(d[o] - d[o + 1]) < 16 && Math.abs(d[o + 1] - d[o + 2]) < 14) cinza++;
     }
-    if (!n || cinza / n < 0.5) return null;
+    if (!n || cinza / n < 0.35) return null;
     return {x0, x1, y0, y1, bw};
   }
   function verVenda(src, id, agora) {
@@ -825,7 +827,7 @@ const Visao = (() => {
       VDIAG.ocr++; VDIAG.texto = pal.map(w => w.t).join(" ");
       const r = interpretarVenda(pal, b.x0 - b.bw * 0.03);
       if (r) { VDIAG.lidas++; anotarVenda(r); }
-      else if (!/[Gg]anhar|[Kk]oen agora|negocia/.test(VDIAG.texto)) await lerListagem(src, b);
+      else if (!/[Gg]anhar|[Kk]oen agora|negocia/.test(VDIAG.texto)) { if (!(await lerListagem(src, b))) await lerContato(src, b); }
       else desenharVenda();
     } catch (e) { console.warn("venda", e); }
     finally { vendaOcup = false; }
@@ -898,14 +900,34 @@ const Visao = (() => {
   }
   let ultListagem = 0;
   async function lerListagem(src, b) {
-    if (Date.now() - ultListagem < 2000) return;
+    if (Date.now() - ultListagem < 2000) return true;
     ultListagem = Date.now();
     const R = regioesListagem(b), rn = recortar(src, ...R.nome, 700), rv = recortar(src, ...R.valores, 700);
-    if (!rn || !rv) return;
+    if (!rn || !rv) return false;
     const pn = await ocrPal(rn), pv = await ocrPal(rv);
     VDIAG.texto += " || " + pn.map(w => w.t).join(" ") + " | " + pv.map(w => w.t).join(" ");
     const r = interpretarListagem(pn, pv);
-    if (r) { VDIAG.lidas++; anotarVenda(r); } else desenharVenda();
+    if (r) { VDIAG.lidas++; anotarVenda(r); return true; }
+    desenharVenda(); return false;
+  }
+  // vender rápido para o contato (tela do vendedor: "Preço total de venda: X" ao lado de Limpar / Confirmar)
+  let ultContato = 0;
+  async function lerContato(src, b) {
+    if (Date.now() - ultContato < 2000) return false;
+    ultContato = Date.now();
+    const rc = recortar(src, b.x0 - b.bw * 3.3, b.y0 - b.bw * 0.12, b.x0 - b.bw * 0.45, b.y1 + b.bw * 0.12, 700); if (!rc) return false;
+    const pal = await ocrPal(rc);
+    VDIAG.texto += " || contato: " + pal.map(w => w.t).join(" ");
+    if (!/total de venda|preco total/.test(semAc(pal.map(w => w.t).join(" ")))) return false;
+    const ns = pal.map(w => numV(w.t)).filter(v => v && v >= 1000);
+    if (!ns.length) return false;
+    const r = interpretarVenda([{t: String(Math.max(...ns)), x: 0}, {t: "0", x: 1}], 0.5);
+    if (!r) return false;
+    // sem preço do mercado nesta tela: usa o último preço do mercado já visto deste item
+    const ult = [...VENDAS].reverse().find(v => v.id === r.id);
+    VDIAG.lidas++;
+    anotarVenda({id: r.id, c: r.c, m: ult ? ult.m : null, q: r.q, rapido: true, lista: ult ? ult.lq : 0, mt: ult ? ult.t : null});
+    return true;
   }
   const numV = t => { const s = t.replace(/[oO]/g, "0").replace(/[^\d.,-]/g, "").replace(/^-/, ""); if (!/^\d{1,3}([.,]\d{3})+$|^\d{1,7}$/.test(s)) return null; return +s.replace(/[.,]/g, ""); };
   // palavras do nome e dos valores -> {id, c, m (líquido por unidade), q, bruto}
@@ -931,7 +953,16 @@ const Visao = (() => {
       const x0 = l.w[0].x, ns = pv.filter(w => w.x > x0 && Math.abs(w.y - l.y) < Math.max(8, l.h * 0.9)).map(w => numV(w.t)).filter(v => v != null);
       return ns.length ? Math.max(...ns) : null;
     };
-    const preco = achar(/preco de venda/), anunciada = achar(/quantidade anunciada/), recebe = achar(/recebe|apos a trans/), ger = achar(/gerenciamento/) || 0;
+    const preco = achar(/preco de venda/), anunciada = achar(/quantidade anunciada/), manuseio = achar(/manuseio/);
+    let recebe = achar(/recebe|apos a trans/), ger = achar(/gerenciamento/) || 0;
+    // o ícone da moeda às vezes vira um dígito a mais: o que você recebe fica entre 80% e 100% do anunciado
+    const ok = v => v && anunciada && v <= anunciada && v >= anunciada * 0.8;
+    if (anunciada && !ok(recebe)) {
+      const s2 = String(recebe || ""); let fix = null;
+      for (let k = 0; k < s2.length && !fix; k++) { const v = +(s2.slice(0, k) + s2.slice(k + 1)); if (ok(v)) fix = v; }
+      recebe = fix || (manuseio && manuseio < anunciada * 0.2 ? anunciada - manuseio : null);
+    }
+    if (anunciada && ger > anunciada * 0.1) ger = 0;
     let q = achar(/quantidade a venda|quantidade a v/);
     if (preco && anunciada && anunciada % preco === 0 && anunciada / preco <= 999) q = anunciada / preco;
     if (!q || q > 999) q = 1;
@@ -957,11 +988,11 @@ const Visao = (() => {
   const horaV = t => new Date(t).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
   function linhaVenda(v, compacto) {
     const {i, ganho, onde} = melhorVenda(v), cor = RAR_COR[i.rarity];
-    if (compacto) return `<div class="vrow vcomp" style="--c:${cor}"><div class="vnm">${nomeItem(i)}${v.q > 1 ? ` x${v.q}` : ""}<small>contato ${kfmtV(v.c)} · mercado${v.lq ? " líq." : ""} ${kfmtV(v.m)} · ${horaV(v.t)}</small></div><div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
+    if (compacto) return `<div class="vrow vcomp" style="--c:${cor}"><div class="vnm">${nomeItem(i)}${v.q > 1 ? ` x${v.q}` : ""}<small>contato ${kfmtV(v.c)} · mercado${v.lq ? " líq." : ""} ${v.m == null ? "?" : kfmtV(v.m)} · ${horaV(v.t)}</small></div><div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho == null ? "mercado?" : ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
     const img = i.iconUrl ? `<img src="${i.iconUrl}" alt="" onerror="this.style.visibility='hidden'">` : "";
     return `<div class="vrow" style="--c:${cor}"><div class="vic">${img}</div><div class="vnm">${nomeItem(i)}${v.q > 1 ? ` <span class="muted">x${v.q}</span>` : ""}<small>${i.rarity === 5 ? "dourado" : "roxo"} · visto ${horaV(v.t)}</small></div>
-      <div class="vpr">contato<b>${kfmtV(v.c)}</b></div><div class="vpr${onde === "MERCADO" ? " bom" : ""}">${v.lq ? "mercado líq." : "mercado"}<b>${kfmtV(v.m)}</b></div>
-      <div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
+      <div class="vpr">contato<b>${kfmtV(v.c)}</b></div><div class="vpr${onde === "MERCADO" ? " bom" : ""}">${v.lq ? "mercado líq." : "mercado"}<b>${v.m == null ? "–" : kfmtV(v.m)}</b></div>
+      <div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho == null ? "mercado?" : ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
   }
   let filtroV = 0, pipV = null;
   function vendaHtml(janela) {
@@ -969,7 +1000,7 @@ const Visao = (() => {
     let h = "";
     if (janela && vendaUlt && Date.now() - vendaUlt.t < 120000) {
       const {i, ganho, onde} = melhorVenda(vendaUlt);
-      h += `<div class="vagora ${onde === "MERCADO" ? "mk" : "ct"}"><span>AGORA</span><b>${nomeItem(i)}</b><em>Venda no ${onde === "MERCADO" ? "MERCADO" : "CONTATO"}</em><small>${ganho > 0 ? `mercado dá +${kfmtV(ganho)}` : "mesmo valor: dinheiro na hora"}</small></div>`;
+      h += `<div class="vagora ${onde === "MERCADO" ? "mk" : "ct"}"><span>AGORA</span><b>${nomeItem(i)}</b><em>${onde === "SEM PREÇO" ? "Sem preço do mercado" : "Venda no " + onde}</em><small>${ganho == null ? "abra a tela de vender no mercado uma vez para eu saber o preço" : ganho > 0 ? `mercado dá +${kfmtV(ganho)}` : "mesmo valor: dinheiro na hora"}</small></div>`;
     }
     if (!l.length) return h + `<div class="empty">Abra no jogo a tela de vender (Escolha o método de venda) de um item roxo ou dourado, com o "Ouvir o jogo" ligado. O site lê os dois preços sozinho.</div>`;
     return h + (janela ? l.map(v => linhaVenda(v, false)) : l.slice(0, 8).map(v => linhaVenda(v, true))).join("");
