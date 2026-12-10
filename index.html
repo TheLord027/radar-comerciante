@@ -1887,6 +1887,70 @@ const Visao = (() => {
     const c2 = r2.length >= 12 ? classe(med(r2), med(g2), med(b2)) : null;
     return c2 || c1;
   }
+  // nome da carga escrito no alto à esquerda da casa (letras claras): marca a casa onde a carga começa
+  function temRotulo(id, x, y, p) {
+    const d = id.data, W = id.width, H = id.height;
+    const claroEm = (xx, yy) => { xx = Math.round(xx); yy = Math.round(yy); if (xx < 0 || xx >= W || yy < 0 || yy >= H) return false;
+      const o = (yy * W + xx) * 4, mn = Math.min(d[o], d[o + 1], d[o + 2]), mx = Math.max(d[o], d[o + 1], d[o + 2]); return mn >= 120 && mx - mn <= 40; };
+    let n = 0, claro = 0, trocas = 0, inicio = 0, antes = 0;
+    for (let ty = 0.06; ty <= 0.22; ty += 0.03) {
+      const yy = y + p * ty; let ant = false;
+      for (let tx = 0.02; tx <= 0.5; tx += 0.01) { const c = claroEm(x + p * tx, yy); n++; if (c) claro++; if (c !== ant) trocas++; ant = c; if (c && tx <= 0.09) inicio++; }
+      // letras que continuam da casa da esquerda (nome comprido de carga larga) não são começo de nome
+      for (let tx = -0.03; tx <= -0.004; tx += 0.004) if (claroEm(x + p * tx, yy)) antes++;
+    }
+    // foto do item: já é clara logo abaixo da linha de cima da casa (o nome começa uns pixels mais abaixo;
+    // a carga revelada tem uma linha clara bem na borda, por isso não olha a borda)
+    let topo = 0, nt = 0; for (const ty of [0.035, 0.045]) for (let tx = 0.02; tx <= 0.5; tx += 0.02) { nt++; if (claroEm(x + p * tx, y + p * ty)) topo++; }
+    if (topo / nt > 0.15) return false;
+    return n > 20 && inicio >= 1 && antes === 0 && claro / n >= 0.05 && trocas >= 6;
+  }
+  function porRotulo(id, pecas, extra, c0, p, out, agora) {
+    const cel = new Map(), chave = (x, y) => Math.round(x / (p / 2)) + "," + Math.round(y / (p / 2));
+    pecas.forEach((c, i) => { for (let a = 0; a < c.cols; a++) for (let b = 0; b < c.rows; b++) { const x = c.x + a * p, y = c.y + b * p; cel.set(chave(x, y), {x, y, peca: i}); } });
+    extra.forEach(c => { const k = chave(c.x, c.y); if (!cel.has(k)) cel.set(k, {x: c.x, y: c.y, peca: -1}); });
+    const lista = [...cel.values()];
+    lista.forEach(c => { c.rot = temRotulo(id, c.x, c.y, p); });
+    // casa extra com nome é outra carga (não entra)
+    for (const c of lista) if (c.peca < 0 && c.rot) cel.delete(chave(c.x, c.y));
+    const ancoras = [...cel.values()].filter(c => c.rot).sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!ancoras.length) return false;
+    // só usa o nome se ele explicar o grupo: toda peça tem que ter uma âncora no canto de cima à esquerda dela ou acima/à esquerda
+    const usado = new Set(), cargas = [];
+    for (const a of ancoras) {
+      if (usado.has(chave(a.x, a.y))) continue;
+      let melhor = null;
+      for (const [cc, rr] of [[3, 2], [2, 3], [2, 2], [1, 2], [2, 1], [1, 1]]) {
+        let ok = true; const ks = [];
+        for (let i = 0; i < cc && ok; i++) for (let j = 0; j < rr && ok; j++) {
+          const k = chave(a.x + i * p, a.y + j * p), c = cel.get(k);
+          if (!c || usado.has(k) || ((i || j) && c.rot)) ok = false; else ks.push(k);
+        }
+        // uma peça achada pela grade não pode ficar cortada ao meio
+        if (ok) for (const k of ks) { const c = cel.get(k); if (c.peca < 0) continue; const pc = pecas[c.peca];
+          if (pc.x < a.x - 4 || pc.y < a.y - 4 || pc.x + pc.w > a.x + cc * p + 4 || pc.y + pc.h > a.y + rr * p + 4) { ok = false; break; } }
+        if (ok) { melhor = {cc, rr, ks}; break; }
+      }
+      if (!melhor) continue;
+      melhor.ks.forEach(k => usado.add(k));
+      cargas.push({x: a.x, y: a.y, cols: melhor.cc, rows: melhor.rr, pecas: [...new Set(melhor.ks.map(k => cel.get(k).peca).filter(i => i >= 0))]});
+    }
+    // peças que nenhuma carga com nome cobriu ficam como estão
+    const cobertas = new Set(cargas.flatMap(c => c.pecas));
+    pecas.forEach((c, i) => { if (!cobertas.has(i)) out.push(c); });
+    for (const c of cargas) {
+      const ps = c.pecas.map(i => pecas[i]);
+      if (ps.length === 1 && ps[0].cols === c.cols && ps[0].rows === c.rows) { out.push(ps[0]); continue; }
+      if (!ps.length) continue;
+      const m = {x: Math.round(c.x), y: Math.round(c.y), w: Math.round(c.cols * p), h: Math.round(c.rows * p), cols: c.cols, rows: c.rows, mesclada: true, cor: c0};
+      const k = `${m.x},${m.y},${m.cols}x${m.rows}`, v = corVista.get(k);
+      const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
+      corVista.set(k, {n: v && agora - v.t < 1500 ? v.n : 1, t: agora});
+      if (firme) { out.push(m); anotar(`carga ${c0} ${m.cols}x${m.rows} juntada pelo nome (${ps.length} pedaços)`); }
+      else ps.forEach(o => out.push(o));
+    }
+    return true;
+  }
   // cargas coloridas (reveladas pela dica: roxa, azul, dourada, vermelha) mostram as linhas das casas por dentro
   // e eram lidas como vários pedaços. Junta os pedaços vizinhos da mesma cor numa carga só (se der um tamanho válido
   // e a cor continuar assim por alguns quadros: o vermelho de "não cabe" ao arrastar some logo)
@@ -1953,6 +2017,9 @@ const Visao = (() => {
         }
       }
       if (g.length + extra.length < 2) { out.push(cs[g[0]]); continue; }
+      // cada carga tem o NOME escrito só na casa de cima à esquerda. Com isso dá para separar cargas coloridas
+      // encostadas (duas roxas 2x2 lado a lado viravam 1x2 + 3x2) e não puxar uma carga cinza vizinha para dentro
+      if (porRotulo(id, g.map(i => cs[i]), extra, c0, p, out, agora)) continue;
       // junta gulosamente em retângulos cheios (a carga colorida pode encostar noutra da mesma cor, ex.: Papel roxo
       // em cima de Materiais roxo); as casas cobertas pela foto do item contam como da carga
       const rest = [...g.map(i => ({...cs[i], peca: true})), ...extra].sort((a2, b2) => b2.cols * b2.rows - a2.cols * a2.rows);
@@ -2747,7 +2814,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {__rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();
