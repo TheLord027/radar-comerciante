@@ -139,6 +139,7 @@ const Visao = (() => {
     // casa vermelha = o jogo mostrando "não cabe aqui" enquanto você arrasta: não é carga nova
     if (r) r.caixas = r.caixas.filter(c => !vermelha(id, c, 0.4));
     mapa.atualizar(r ? mesclarCor(id, r.caixas, r.p) : [], r ? r.p : 64);
+    if (!mapa.visivel) verVenda(src, id, agora);
     if (!mapa.visivel) { ant = null; if (status !== "Procurando o Comerciante na tela...") setStatus("Procurando o Comerciante na tela..."); return; }
     resolverHover();
     // carga com o mouse em cima: o jogo clareia o fundo dela. Achar isso é instantâneo (não precisa de OCR)
@@ -747,6 +748,153 @@ const Visao = (() => {
     const chips = u.porTam.map(([t, p]) => `<span class="lchip${p >= 0.5 ? " r" : p >= 0.05 ? " m" : ""}${t === u.tamCx ? " aqui" : ""}">${t} <em>–</em> ${pct(p)}</span>`).join("");
     return `<div class="lado"><button class="lx" id="plado" title="Fechar">✕</button><div class="lverm">VERMELHO, se a carga for ${melhores.join(" ou ")}</div><div class="lchips">${chips}</div></div>`;
   }
+
+  // ======================= venda de itens =======================
+  // Na tela "Escolha o método de venda" do jogo: lê o preço do contato e o do mercado. O preço do contato é
+  // exatamente o contactPrice do item (x quantidade), então ele diz qual é o item. Só itens roxos e dourados.
+  // Regra do usuário: roxo vende no mercado se der 7.900 ou mais a mais que o contato; dourado, 14.000 ou mais.
+  const VENDA_LIM = {4: 7900, 5: 14000};
+  let VENDAS = [];
+  try { VENDAS = JSON.parse(localStorage.getItem("radar-venda") || "[]"); } catch (e) { VENDAS = []; }
+  const PRECO_CONTATO = new Map();
+  for (const id in ITENS) { const i = ITENS[id]; if ((i.rarity === 4 || i.rarity === 5) && i.contactPrice) { const l = PRECO_CONTATO.get(i.contactPrice) || []; l.push(i); PRECO_CONTATO.set(i.contactPrice, l); } }
+  let ultVendaT = 0, vendaOcup = false, vendaUlt = null;
+  function salvarVendas() {
+    const lim = Date.now() - 30 * 864e5;
+    VENDAS = VENDAS.filter(v => v.t > lim).slice(-300);
+    try { localStorage.setItem("radar-venda", JSON.stringify(VENDAS)); } catch (e) {}
+  }
+  function melhorVenda(v) {
+    const i = ITENS[v.id], ganho = v.m - v.c;
+    return {i, ganho, onde: ganho >= (VENDA_LIM[i.rarity] || 1e12) ? "MERCADO" : "CONTATO"};
+  }
+  // botão laranja "Lista no mercado" com os dois botões cinza do contato à esquerda
+  function acharBotaoVenda(id) {
+    const d = id.data, W = id.width, H = id.height, minRun = Math.max(60, W * 0.12);
+    const lar = o => d[o] >= 170 && d[o] <= 225 && d[o + 1] >= 60 && d[o + 1] <= 110 && d[o + 2] >= 25 && d[o + 2] <= 70;
+    const linhas = [];
+    for (let y = Math.round(H * 0.2); y < H; y += 2) {
+      // trecho laranja contínuo, aceitando buracos pequenos (as letras brancas do botão)
+      const buraco = Math.max(10, H * 0.016);
+      let ini = -1, ult = -1, best = 0, bx = 0;
+      for (let x = 0; x < W; x += 2) {
+        if (!lar((y * W + x) * 4)) continue;
+        if (ini < 0 || x - ult > buraco) ini = x;
+        ult = x; if (ult - ini + 2 > best) { best = ult - ini + 2; bx = ult; }
+      }
+      if (best >= minRun) linhas.push({y, x0: bx - best + 2, x1: bx});
+    }
+    if (linhas.length < 3) return null;
+    // o grupo de linhas seguidas mais alto
+    let g = [linhas[0]], melhor = null;
+    const fecha = () => { if (g.length >= 3 && (!melhor || g.length > melhor.length)) melhor = g; };
+    for (let k = 1; k < linhas.length; k++) { if (linhas[k].y - g[g.length - 1].y <= 4 && Math.abs(linhas[k].x0 - g[0].x0) < 12) g.push(linhas[k]); else { fecha(); g = [linhas[k]]; } }
+    fecha(); if (!melhor) return null;
+    const x0 = Math.min(...melhor.map(l => l.x0)), x1 = Math.max(...melhor.map(l => l.x1)), y0 = melhor[0].y, y1 = melhor[melhor.length - 1].y, bw = x1 - x0;
+    if (y1 - y0 < bw * 0.03 || y1 - y0 > bw * 0.15) return null;
+    // à esquerda: botões cinza claros (Vender Agora / Venda em atacado)
+    const ym = Math.round((y0 + y1) / 2); let cinza = 0, n = 0;
+    for (let x = Math.round(x0 - bw * 0.95); x < x0 - bw * 0.05; x += 3) {
+      if (x < 0) continue; const o = (ym * W + x) * 4; n++;
+      if (d[o] >= 120 && d[o] <= 210 && Math.abs(d[o] - d[o + 1]) < 14 && Math.abs(d[o + 1] - d[o + 2]) < 14) cinza++;
+    }
+    if (!n || cinza / n < 0.5) return null;
+    return {x0, x1, y0, y1, bw};
+  }
+  function verVenda(src, id, agora) {
+    if (vendaOcup || !worker2 || ocr2Ocupado || agora - ultVendaT < 500) return;
+    ultVendaT = agora;
+    const b = acharBotaoVenda(id); if (!b) return;
+    lerVenda(src, b);
+  }
+  async function lerVenda(src, b) {
+    vendaOcup = true;
+    try {
+      const rx0 = Math.max(0, b.x0 - b.bw * 1.07), rx1 = Math.min(src.width, b.x1), ry0 = Math.max(0, b.y0 - b.bw * 0.105), ry1 = b.y0 - b.bw * 0.005;
+      const F = cheia(src), kk = F.k, esc = Math.max(1, Math.min(3, 900 / ((rx1 - rx0) * kk))) * kk;
+      const c = document.createElement("canvas"); c.width = Math.round((rx1 - rx0) * esc); c.height = Math.round((ry1 - ry0) * esc);
+      const oc = c.getContext("2d"); oc.imageSmoothingQuality = "high";
+      oc.drawImage(F.img, rx0 * kk, ry0 * kk, (rx1 - rx0) * kk, (ry1 - ry0) * kk, 0, 0, c.width, c.height);
+      const res = await worker2.recognize(c, {}, {blocks: true, text: false});
+      const pal = [];
+      for (const bl of res.data.blocks || []) for (const pg of bl.paragraphs) for (const l of pg.lines) for (const w of l.words) pal.push({t: w.text.trim(), x: rx0 + (w.bbox.x0 + w.bbox.x1) / 2 / esc});
+      const r = interpretarVenda(pal, b.x0 - b.bw * 0.03);
+      if (r) anotarVenda(r);
+    } catch (e) { console.warn("venda", e); }
+    finally { vendaOcup = false; }
+  }
+  // palavras (texto + centro x) -> {id, c, m, q}: números à esquerda do meio = contato, à direita = mercado
+  function interpretarVenda(pal, meio) {
+    const num = t => { const s = t.replace(/[oO]/g, "0").replace(/[^\d.,]/g, ""); if (!/^\d{1,3}([.,]\d{3})+$|^\d{3,7}$/.test(s)) return null; return +s.replace(/[.,]/g, ""); };
+    const esq = pal.filter(w => w.x < meio).map(w => num(w.t)).filter(v => v), dir = pal.filter(w => w.x > meio).map(w => num(w.t)).filter(v => v);
+    if (!esq.length || !dir.length) return null;
+    const c = Math.max(...esq), m = Math.max(...dir);
+    const achar = c => { for (let q = 1; q <= 50; q++) { if (c % q) continue; const l = PRECO_CONTATO.get(c / q); if (l && l.length) return {id: l[0].id, c: c / q, m: Math.round(m / q), q}; } return null; };
+    let r = achar(c); if (r) return r;
+    // a leitura às vezes junta um dígito a mais (o ícone da moeda): tenta tirar um dígito, se só um item bater
+    const s = String(c), cand = new Map();
+    for (let k = 0; k < s.length; k++) { const v = +(s.slice(0, k) + s.slice(k + 1)); const l = PRECO_CONTATO.get(v); if (l && l.length && v > 0) cand.set(v, l[0].id); }
+    if (cand.size === 1) { const [v, id] = [...cand][0]; return {id, c: v, m, q: 1}; }
+    return null;
+  }
+  function anotarVenda(r) {
+    const agora = Date.now(), u = VENDAS[VENDAS.length - 1];
+    vendaUlt = {...r, t: agora};
+    if (u && u.id === r.id && u.c === r.c && u.m === r.m && agora - u.t < 60000) { u.t = agora; }
+    else { VENDAS.push({id: r.id, c: r.c, m: r.m, q: r.q, t: agora}); anotar(`venda: ${nomeItem(ITENS[r.id])} contato ${r.c} mercado ${r.m} x${r.q}`); }
+    salvarVendas(); desenharVenda();
+  }
+  function limparVendas() { VENDAS = []; vendaUlt = null; salvarVendas(); desenharVenda(); }
+  // último preço visto de cada item, mais recente primeiro
+  function ultimasVendas(filtro) {
+    const vistos = new Set(), out = [];
+    for (let k = VENDAS.length - 1; k >= 0; k--) { const v = VENDAS[k], i = ITENS[v.id]; if (!i || vistos.has(v.id)) continue; if (filtro && i.rarity !== filtro) continue; vistos.add(v.id); out.push(v); }
+    return out;
+  }
+  const kfmtV = v => Math.round(v).toLocaleString("pt-BR");
+  const horaV = t => new Date(t).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+  function linhaVenda(v, compacto) {
+    const {i, ganho, onde} = melhorVenda(v), cor = RAR_COR[i.rarity];
+    if (compacto) return `<div class="vrow vcomp" style="--c:${cor}"><div class="vnm">${nomeItem(i)}${v.q > 1 ? ` x${v.q}` : ""}<small>contato ${kfmtV(v.c)} · mercado ${kfmtV(v.m)} · ${horaV(v.t)}</small></div><div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
+    const img = i.iconUrl ? `<img src="${i.iconUrl}" alt="" onerror="this.style.visibility='hidden'">` : "";
+    return `<div class="vrow" style="--c:${cor}"><div class="vic">${img}</div><div class="vnm">${nomeItem(i)}${v.q > 1 ? ` <span class="muted">x${v.q}</span>` : ""}<small>${i.rarity === 5 ? "dourado" : "roxo"} · visto ${horaV(v.t)}</small></div>
+      <div class="vpr">contato<b>${kfmtV(v.c)}</b></div><div class="vpr${onde === "MERCADO" ? " bom" : ""}">mercado<b>${kfmtV(v.m)}</b></div>
+      <div class="vres ${onde === "MERCADO" ? "mk" : "ct"}">${onde}<br><span>${ganho > 0 ? "+" + kfmtV(ganho) : "mesmo valor"}</span></div></div>`;
+  }
+  let filtroV = 0, pipV = null;
+  function vendaHtml(janela) {
+    const l = ultimasVendas(janela ? filtroV : 0);
+    let h = "";
+    if (janela && vendaUlt && Date.now() - vendaUlt.t < 120000) {
+      const {i, ganho, onde} = melhorVenda(vendaUlt);
+      h += `<div class="vagora ${onde === "MERCADO" ? "mk" : "ct"}"><span>AGORA</span><b>${nomeItem(i)}</b><em>Venda no ${onde === "MERCADO" ? "MERCADO" : "CONTATO"}</em><small>${ganho > 0 ? `mercado dá +${kfmtV(ganho)}` : "mesmo valor: dinheiro na hora"}</small></div>`;
+    }
+    if (!l.length) return h + `<div class="empty">Abra no jogo a tela de vender (Escolha o método de venda) de um item roxo ou dourado, com o "Ouvir o jogo" ligado. O site lê os dois preços sozinho.</div>`;
+    return h + (janela ? l.map(v => linhaVenda(v, false)) : l.slice(0, 8).map(v => linhaVenda(v, true))).join("");
+  }
+  function desenharVenda() {
+    const el = $("venda1"); if (el) el.innerHTML = vendaHtml(false);
+    const st = $("vendast"); if (st) st.textContent = VENDAS.length ? `${ultimasVendas(0).length} itens · último visto ${horaV(VENDAS[VENDAS.length - 1].t)}` : "Nenhum item lido ainda.";
+    if (pipV && !pipV.closed) {
+      const d = pipV.document.getElementById("vlista"); if (d) d.innerHTML = vendaHtml(true);
+      pipV.document.querySelectorAll("[data-filtro]").forEach(b => b.classList.toggle("on", +b.dataset.filtro === filtroV));
+    }
+  }
+  async function abrirVenda() {
+    try {
+      if (pipV && !pipV.closed) { pipV.focus(); return; }
+      if ("documentPictureInPicture" in window) pipV = await documentPictureInPicture.requestWindow({width: 520, height: 560});
+      else { pipV = window.open("", "radar-venda", "width=520,height=580"); if (!pipV) return; pipV.document.write("<!doctype html><html><head><meta charset=utf-8></head><body></body></html>"); pipV.document.close(); }
+      const doc = pipV.document;
+      doc.title = "Venda de itens";
+      for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
+      doc.documentElement.classList.add("pip");
+      doc.body.innerHTML = `<div class="row ptopo"><b>VENDA DE ITENS</b><span class="vtabs"><button class="btn" data-filtro="0">Todos</button> <button class="btn" data-filtro="4">Roxo</button> <button class="btn" data-filtro="5">Dourado</button> <button class="btn" id="vlimpar">Limpar</button></span></div><div class="muted" style="font-size:11px;margin-bottom:6px">Roxo: mercado se der +7.900 ou mais. Dourado: mercado se der +14.000 ou mais. Senão, contato (dinheiro na hora).</div><div id="vlista"></div>`;
+      doc.addEventListener("click", e => { if (!e.target.closest) return; const f = e.target.closest("[data-filtro]"); if (f) { filtroV = +f.dataset.filtro; desenharVenda(); } if (e.target.closest("#vlimpar")) limparVendas(); });
+      pipV.addEventListener("pagehide", () => { pipV = null; });
+      desenharVenda();
+    } catch (e) { setStatus("Não consegui abrir a janela de venda: " + (e.message || e)); }
+  }
   let ultVer = -1, ultHover = null, ultUlt = null;
   function desenhar(forcar) {
     const hv = caixaAtual();
@@ -814,7 +962,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {__rz: () => ultRz, ladoHtml, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {__rz: () => ultRz, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();

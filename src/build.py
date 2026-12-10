@@ -9,7 +9,7 @@ from merchant import NOMES_PT  # noqa
 tipos_pt = {}
 for pt, en in NOMES_PT.items(): tipos_pt.setdefault(en, pt)
 dados = {
-  'items': [{k: i[k] for k in ('id','name','size','soundId','rarity','referencePrice','iconUrl')} for i in d['items']],
+  'items': [{k: i[k] for k in ('id','name','size','soundId','rarity','referencePrice','contactPrice','iconUrl')} for i in d['items']],
   'pools': [{k: p[k] for k in ('profile','typeId','price','weight','weightTotal','items')} for p in d['pools']],
   'profiles': [{'id': p['id'], 'maps': p.get('maps') or []} for p in d['profiles']],
   'types': d['types'],
