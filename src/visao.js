@@ -622,7 +622,7 @@ const Visao = (() => {
     const x0 = Math.min(...cs.map(c => c.x)), y0 = Math.min(...cs.map(c => c.y));
     const W = Math.max(...cs.map(c => c.x + c.w)) - x0, H = Math.max(...cs.map(c => c.y + c.h)) - y0;
     const s = Math.min(largura / W, 1.2);
-    const hv = caixaAtual(), mc = melhor();
+    const hv = caixaAtual(), mc = null;   // "★ MELHOR" tirado do mapa (pedido do usuário)
     let h = `<div class="mapa" style="width:${Math.round(W * s)}px;height:${Math.round(H * s)}px">`;
     for (const c of cs) {
       const cls = ["cx"];
@@ -635,7 +635,7 @@ const Visao = (() => {
       const cor = c.corN || c.cor; if (cor) cls.push("cor-" + cor);
       h += `<div class="${cls.join(" ")}" style="left:${Math.round((c.x - x0) * s)}px;top:${Math.round((c.y - y0) * s)}px;width:${Math.round(c.w * s)}px;height:${Math.round(c.h * s)}px">`;
       if (c === mc) h += `<div class="tag-m">★ MELHOR</div>`;
-      if (cor && c !== mc) h += `<div class="tag-cor">${{roxo: "ROXA", azul: "AZUL", vermelho: "VERMELHA", dourado: "DOURADA", laranja: "REVELADA"}[cor] || ""}</div>`;
+      // etiqueta escrita da cor (ROXA, DOURADA...) tirada: fica só a cor da borda
       const vv = c.itens && c.itens.length ? VISITA.find(x => x.c === c) : null, rt = vv ? retorno(vv) : null;
       if (rt != null) h += `<div class="ret">${Math.round(rt * 100)}%</div>`;
       if (c.itens && !c.itens.length) {
@@ -732,7 +732,7 @@ const Visao = (() => {
     const eh = $("hist1"); if (eh) eh.innerHTML = historicoHtml();
     if (pip && !pip.closed) {
       const d = pip.document.getElementById("pmapa");
-      const vh = visitaHtml(true);
+      const vh = "";   // resumo da visita tirado da janela flutuante
       // janela larga: o aviso de vermelho fica numa coluna à direita (vazia quando não tem aviso).
       // janela estreita: o aviso aparece embaixo dos passos
       const largo = pip.innerWidth >= 560, lado = ladoHtml(), wEsq = largo ? Math.min(420, pip.innerWidth - 290) : pip.innerWidth - 20;
