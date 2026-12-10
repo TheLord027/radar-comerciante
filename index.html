@@ -1589,7 +1589,10 @@ function achou(r, ev = null) {
   // não apaga o que já estava certo
   const manter = cx && cx.som != null && cx.som !== r.sid && cx.nota != null && r.nota < cx.nota && cx.itens && cx.itens.length && res.lista.length;
   if (cx && !manter) {
-    cx.antes = {itens: cx.itens || null, som: cx.som ?? null, nota: cx.nota ?? null, visita: Visao.visitaDe(cx)};
+    // guarda como a carga era antes deste arrasto (se o som de pegar caiu nela 2 vezes, vale a de antes da 1ª)
+    const agoraMs = performance.now();
+    if (!cx.antes || agoraMs - (cx.antesT || 0) > 4000) cx.antes = {itens: cx.itens || null, som: cx.som ?? null, nota: cx.nota ?? null, visita: Visao.visitaDe(cx)};
+    cx.antesT = agoraMs;
     cx.itens = res.lista.slice(0, 4); cx.som = r.sid; cx.nota = r.nota;
     const rr = resumo(res.lista);
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
@@ -1794,6 +1797,25 @@ const Visao = (() => {
       }
       c.base = c.corN ? p30 : Math.min(p30, med + 4);
     });
+    // carga colorida que saiu dali (você arrastou ela para outro lugar): a casa de cima não tem mais a cor por
+    // 3 s seguidos -> tira do mapa (a grade acha de novo o que está no lugar agora)
+    if (!arrastandoAgora && agora - ultArrasto > 1500) {
+      const p = mapa.p || 64, tirar = [];
+      for (const [c, b] of vis) {
+        const cor0 = c.cor || c.corN; if (!cor0) { c.semCor = 0; continue; }
+        const cr = corDe(id, {x: b.x, y: b.y, w: b.w, h: Math.min(b.h, p), cols: c.cols, rows: 1});
+        if (cr === cor0 || (cor0 === "laranja" && c.revelada)) { c.semCor = 0; continue; }
+        if (cr) { c.semCor = 0; continue; }   // outra cor: deixa a leitura de cor normal decidir
+        c.semCor ||= agora;
+        if (agora - c.semCor > 3000) tirar.push(c);
+      }
+      if (tirar.length) {
+        mapa.caixas = mapa.caixas.filter(c => !tirar.includes(c));
+        if (hover && tirar.includes(hover.c)) hover = null;
+        tirar.forEach(c => anotar(`carga ${c.cor || c.corN} ${c.cols}x${c.rows} @${c.x},${c.y} não está mais ali (arrastada): tirada do mapa`));
+        mapa.versao++;
+      }
+    }
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
     const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));

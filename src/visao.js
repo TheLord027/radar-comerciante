@@ -177,6 +177,25 @@ const Visao = (() => {
       }
       c.base = c.corN ? p30 : Math.min(p30, med + 4);
     });
+    // carga colorida que saiu dali (você arrastou ela para outro lugar): a casa de cima não tem mais a cor por
+    // 3 s seguidos -> tira do mapa (a grade acha de novo o que está no lugar agora)
+    if (!arrastandoAgora && agora - ultArrasto > 1500) {
+      const p = mapa.p || 64, tirar = [];
+      for (const [c, b] of vis) {
+        const cor0 = c.cor || c.corN; if (!cor0) { c.semCor = 0; continue; }
+        const cr = corDe(id, {x: b.x, y: b.y, w: b.w, h: Math.min(b.h, p), cols: c.cols, rows: 1});
+        if (cr === cor0 || (cor0 === "laranja" && c.revelada)) { c.semCor = 0; continue; }
+        if (cr) { c.semCor = 0; continue; }   // outra cor: deixa a leitura de cor normal decidir
+        c.semCor ||= agora;
+        if (agora - c.semCor > 3000) tirar.push(c);
+      }
+      if (tirar.length) {
+        mapa.caixas = mapa.caixas.filter(c => !tirar.includes(c));
+        if (hover && tirar.includes(hover.c)) hover = null;
+        tirar.forEach(c => anotar(`carga ${c.cor || c.corN} ${c.cols}x${c.rows} @${c.x},${c.y} não está mais ali (arrastada): tirada do mapa`));
+        mapa.versao++;
+      }
+    }
     ultRz = rz;
     // arrastando (o jogo pinta de vermelho onde a carga não cabe): a carga em cima não muda até soltar
     const arrastando = vis.some(([, b]) => vermelha(id, b, 0.2));

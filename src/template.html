@@ -879,7 +879,10 @@ function achou(r, ev = null) {
   // não apaga o que já estava certo
   const manter = cx && cx.som != null && cx.som !== r.sid && cx.nota != null && r.nota < cx.nota && cx.itens && cx.itens.length && res.lista.length;
   if (cx && !manter) {
-    cx.antes = {itens: cx.itens || null, som: cx.som ?? null, nota: cx.nota ?? null, visita: Visao.visitaDe(cx)};
+    // guarda como a carga era antes deste arrasto (se o som de pegar caiu nela 2 vezes, vale a de antes da 1ª)
+    const agoraMs = performance.now();
+    if (!cx.antes || agoraMs - (cx.antesT || 0) > 4000) cx.antes = {itens: cx.itens || null, som: cx.som ?? null, nota: cx.nota ?? null, visita: Visao.visitaDe(cx)};
+    cx.antesT = agoraMs;
     cx.itens = res.lista.slice(0, 4); cx.som = r.sid; cx.nota = r.nota;
     const rr = resumo(res.lista);
     Visao.anotarVisita(cx, {preco: ctx.preco || cx.preco || null, tam: cx.cols ? [cx.cols, cx.rows] : ctx.tam, tipo: cx.tipo || (ctx.tipo != null ? TIPOS[ctx.tipo] : null), top: res.lista[0] || null, cand: res.lista.slice(0, 6).map(([i]) => i.id), ev: rr.ev, red: rr.red, som: r.sid});
