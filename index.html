@@ -2830,7 +2830,10 @@ const Visao = (() => {
     const lv = xs.map(x => ys.map(y => linhaArm(g, x, y, x, y + p)));
     const lvFim = ys.map(y => linhaArm(g, xs[xs.length - 1] + p, y, xs[xs.length - 1] + p, y + p));
     const frac = l => l.filter(v => v >= 0.5).length / l.length;
-    const colOk = xs.map((x, k) => frac(lv[k]) >= 0.35 && frac(k + 1 < xs.length ? lv[k + 1] : lvFim) >= 0.35);
+    // coluna: as duas bordas com linha, ou linhas de cima das casas + uma das bordas (itens 2x largos não têm
+    // linha vertical no meio)
+    const lh = xs.map(x => frac(ys.map(y => linhaArm(g, x, y, x + p, y))));
+    const colOk = xs.map((x, k) => { const a = frac(lv[k]) >= 0.35, b = frac(k + 1 < xs.length ? lv[k + 1] : lvFim) >= 0.35; return (a && b) || (lh[k] >= 0.4 && (a || b)); });
     let k0 = xs.findIndex(x => x <= gr.sx && x + p > gr.sx); if (k0 < 0 || !colOk[k0]) { k0 = colOk.lastIndexOf(true); if (k0 < 0) return null; }
     let c0 = k0, c1 = k0; while (c0 > 0 && colOk[c0 - 1]) c0--; while (c1 < xs.length - 1 && colOk[c1 + 1]) c1++;
     const cx = xs.slice(c0, c1 + 1);
@@ -2857,11 +2860,13 @@ const Visao = (() => {
       let n = 0; for (let ty = 0.06; ty <= 0.22; ty += 0.02) for (let tx = 0.8; tx <= 0.97; tx += 0.02) if (claroPx(c.x - p + tx * p, c.y + ty * p)) n++;
       c.rotFraco = n >= 3;
     }
+    // cor de uma casa (faixa de baixo, por dentro da borda): 1 roxo / 2 dourado / 0
+    const corCel = c => { if (c.corC !== undefined) return c.corC; const vt = [0, 0, 0]; for (let t = 0.1; t < 0.9; t += 0.05) vt[corPx(d, (Math.round(c.y + 0.95 * p) * W + Math.round(c.x + t * p)) * 4)]++; return c.corC = vt[1] >= 10 ? 1 : vt[2] >= 10 ? 2 : 0; };
     // junta casas vizinhas sem linha entre elas (a segunda não pode ter nome)
     const pai = cel.map((_, k) => k), raiz = k => { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
     for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
       const a = C(i, j); if (a.vazia) continue;
-      if (i + 1 < NC) { const b = C(i + 1, j), lb = linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p); if (!b.vazia && (!b.rot || (lb < 0.45 && b.rotFraco)) && lb < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
+      if (i + 1 < NC) { const b = C(i + 1, j), lb = linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p); if (!b.vazia && (!b.rot || (b.rotFraco && (lb < 0.45 || (corCel(a) && corCel(a) === corCel(b))))) && lb < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
       if (j + 1 < NR) { const b = C(i, j + 1); if (!b.vazia && !b.rot && linhaArm(g, cx[i], cy[j + 1], cx[i] + p, cy[j + 1]) < 0.6) pai[raiz((j + 1) * NC + i)] = raiz(j * NC + i); }
     }
     const grupos = new Map();
@@ -2910,14 +2915,14 @@ const Visao = (() => {
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
-  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "g phone": "Celular de Ouro", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const APELIDOS_ARM = {"sso": "SSD", "quad": "Gibi Space Boy", "borracha dura": "Borracha Rígida Resistente a Impacto", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "g phone": "Celular de Ouro", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
   const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
   // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
   // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
   // solto: a última palavra lida pode estar muito errada (só a primeira letra certa): vale pouco, mas não zera
   function notaAbrev(q, n, solto) {
     const qt = q.split(" ").filter(Boolean), nt = n.split(" ").filter(Boolean);
-    let k = 0, soma = 0, nq = 0, letras = 0;
+    let k = 0, soma = 0, nq = 0, letras = 0, pulou = 0;
     for (const [ix, t] of qt.entries()) {
       let best = 0, bk = -1;
       for (let m = k; m < nt.length; m++) {
@@ -2929,9 +2934,12 @@ const Visao = (() => {
       }
       if (!best && solto && ix === qt.length - 1 && ix > 0 && t.length >= 3 && k < nt.length && nt[k][0] === t[0] && !PARADAS.has(t)) { best = 0.6; bk = k; }
       if (!best) { if (PARADAS.has(t)) continue; return 0; }
+      for (let m = k; m < bk; m++) if (!PARADAS.has(nt[m])) pulou++;
       soma += best * t.length; nq += t.length; letras += t.length; k = bk + 1;
     }
     if (!nq || letras < 3) return 0;
+    // palavras do nome puladas no meio ("Oleo" não é a "Garrafa de Óleo") valem menos
+    if (pulou) return soma / nq - pulou * 0.1 - nt.slice(k).filter(u => !PARADAS.has(u)).length * 0.1;
     // nome com muitas palavras importantes não lidas vale um pouco menos
     const resto = nt.slice(k).filter(u => !PARADAS.has(u)).length;
     return soma / nq - resto * 0.1;
@@ -2984,6 +2992,8 @@ const Visao = (() => {
       if (pal.slice(0, k).filter(w => !PARADAS.has(w)).length < 2 || PARADAS.has(pal[k - 1])) continue;
       melhor = avaliar(k, true);
     }
+    // por último, só a primeira palavra inteira, se o resto saiu ruim ("Cabo de de" -> Cabo de Dados)
+    if (!melhor && pal[0].length >= 3 && pal.length > 1 && (PARADAS.has(pal[1]) || pal[1].length < 3)) melhor = avaliar(1, false);
     return melhor;
   }
   // recorte do nome do item (canto de cima): item de 1 coluna quebra o nome em 2-3 linhas
