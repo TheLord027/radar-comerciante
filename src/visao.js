@@ -142,6 +142,7 @@ const Visao = (() => {
     mapa.atualizar(r ? mesclarCor(id, r.caixas, r.p) : [], r ? r.p : 64);
     // a tela de venda abre por cima do armazém, que também tem grade (o radar pode achar que é o comerciante): olha sempre
     verVenda(src, id, agora);
+    verArmazem(src, id, img, agora);
     if (!mapa.visivel) { ant = null; if (status !== "Procurando o Comerciante na tela...") setStatus("Procurando o Comerciante na tela..."); return; }
     resolverHover();
     // carga com o mouse em cima: o jogo clareia o fundo dela. Achar isso é instantâneo (não precisa de OCR)
@@ -1043,7 +1044,8 @@ const Visao = (() => {
     const r = interpretarVenda([{t: String(Math.max(...ns)), x: 0}, {t: "0", x: 1}], 0.5);
     if (!r) return false;
     // sem preço do mercado nesta tela: usa o último preço do mercado já visto deste item
-    const ult = [...VENDAS].reverse().find(v => v.id === r.id);
+    // (ou o da tabela dos vídeos do mercado, o que for mais novo)
+    const ult = precoMercado(r.id);
     VDIAG.lidas++;
     anotarVenda({id: r.id, c: r.c, m: ult ? ult.m : null, q: r.q, rapido: true, lista: ult ? ult.lq : 0, mt: ult ? ult.t : null});
     return true;
@@ -1148,6 +1150,313 @@ const Visao = (() => {
       desenharVenda();
     } catch (e) { setStatus("Não consegui abrir a janela de venda: " + (e.message || e)); }
   }
+  // ======================= armazém (stash) =======================
+  // Lê a grade do armazém (lado direito da tela), acha os itens pelo nome no canto de cima à esquerda e pela
+  // cor do fundo (roxo/dourado). Só a imagem; nada no jogo. Mostra na NOSSA janela ✓ mercado / ✕ contato.
+  // linha fina na divisa entre duas casas: fração do trecho do meio com contraste
+  function linhaArm(g, x0, y0, x1, y1) {
+    const d = g.d, W = g.w, H = g.h; let n = 0, s = 0;
+    if (Math.abs(x1 - x0) < 1) {
+      const x = Math.round(x0); if (x < 5 || x >= W - 5) return 0;
+      for (let y = Math.round(y0 + (y1 - y0) * 0.15); y < y0 + (y1 - y0) * 0.85; y++) {
+        if (y < 0 || y >= H) continue; const o = y * W; n++;
+        const mid = Math.max(d[o + x - 1], d[o + x], d[o + x + 1]), mn = Math.min(d[o + x - 1], d[o + x], d[o + x + 1]), viz = Math.max(d[o + x - 4], d[o + x + 4]), vmn = Math.min(d[o + x - 4], d[o + x + 4]);
+        if (mid - viz >= 10 || vmn - mn >= 10) s++;
+      }
+    } else {
+      const y = Math.round(y0); if (y < 5 || y >= H - 5) return 0;
+      for (let x = Math.round(x0 + (x1 - x0) * 0.15); x < x0 + (x1 - x0) * 0.85; x++) {
+        if (x < 0 || x >= W) continue; n++;
+        const a = d[(y - 1) * W + x], b = d[y * W + x], c = d[(y + 1) * W + x], mid = Math.max(a, b, c), mn = Math.min(a, b, c), viz = Math.max(d[(y - 4) * W + x], d[(y + 4) * W + x]), vmn = Math.min(d[(y - 4) * W + x], d[(y + 4) * W + x]);
+        if (mid - viz >= 10 || vmn - mn >= 10) s++;
+      }
+    }
+    return n ? s / n : 0;
+  }
+  function corPx(d, o) {
+    const R = d[o], G = d[o + 1], B = d[o + 2];
+    if (B > R + 5 && R > G + 5 && B < 120) return 1;   // roxo
+    if (R > G + 8 && G > B + 8 && R < 140) return 2;   // dourado / marrom
+    return 0;
+  }
+  function acharArmazem(id, g) {
+    const W = g.w, H = g.h;
+    let gr = null;
+    for (const [sx, sy] of [[0.75, 0.55], [0.68, 0.55], [0.82, 0.45], [0.75, 0.3]]) {
+      const t = Grade.gradePerto(g, Math.round(W * sx), Math.round(H * sy));
+      if (t && t.p >= H * 0.045 && t.p <= H * 0.08 && Math.abs(t.py - t.p) < 2 && t.nota >= 10) { gr = t; gr.sx = W * sx; gr.sy = H * sy; break; }
+    }
+    if (!gr) return null;
+    const p = (gr.p + gr.py) / 2;
+    const xs = [], ys = [];
+    for (let x = gr.fx - Math.floor((gr.fx - W * 0.45) / p) * p; x + p <= W - 2; x += p) xs.push(x);
+    for (let y = gr.fy - Math.floor((gr.fy - H * 0.06) / p) * p; y + p <= H - 2; y += p) ys.push(y);
+    if (xs.length < 4 || ys.length < 4) return null;
+    // colunas e linhas do armazém: as duas bordas com linha na maioria das casas
+    const lv = xs.map(x => ys.map(y => linhaArm(g, x, y, x, y + p)));
+    const lvFim = ys.map(y => linhaArm(g, xs[xs.length - 1] + p, y, xs[xs.length - 1] + p, y + p));
+    const frac = l => l.filter(v => v >= 0.5).length / l.length;
+    const colOk = xs.map((x, k) => frac(lv[k]) >= 0.35 && frac(k + 1 < xs.length ? lv[k + 1] : lvFim) >= 0.35);
+    let k0 = xs.findIndex(x => x <= gr.sx && x + p > gr.sx); if (k0 < 0 || !colOk[k0]) { k0 = colOk.lastIndexOf(true); if (k0 < 0) return null; }
+    let c0 = k0, c1 = k0; while (c0 > 0 && colOk[c0 - 1]) c0--; while (c1 < xs.length - 1 && colOk[c1 + 1]) c1++;
+    const cx = xs.slice(c0, c1 + 1);
+    if (cx.length < 4) return null;
+    // linha do armazém: tem as linhas verticais da grade na maioria das divisas (itens grandes não têm linha
+    // horizontal por dentro, mas sempre têm borda dos lados)
+    const rowOk = ys.map((y, j) => frac(lv.slice(c0, c1 + 1).map(l => l[j]).concat([c1 + 1 < xs.length ? lv[c1 + 1][j] : lvFim[j]])) >= 0.35);
+    let j0 = ys.findIndex(y => y <= gr.sy && y + p > gr.sy); if (j0 < 0 || !rowOk[j0]) { j0 = rowOk.indexOf(true); if (j0 < 0) return null; }
+    let r0 = j0, r1 = j0; while (r0 > 0 && rowOk[r0 - 1]) r0--; while (r1 < ys.length - 1 && rowOk[r1 + 1]) r1++;
+    const cy = ys.slice(r0, r1 + 1);
+    if (cy.length < 3) return null;
+    const NC = cx.length, NR = cy.length, d = id.data;
+    // casas: vazia (preta), com nome
+    const cel = [];
+    for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
+      const x = cx[i], y = cy[j]; let esc = 0, n = 0;
+      for (let ty = 0.15; ty <= 0.85; ty += 0.1) for (let tx = 0.15; tx <= 0.85; tx += 0.1) { const v = g.d[Math.round(y + ty * p) * W + Math.round(x + tx * p)]; n++; if (v < 12) esc++; }
+      cel.push({i, j, x, y, vazia: esc / n > 0.93, rot: temRotulo(id, x, y, p)});
+    }
+    const C = (i, j) => cel[j * NC + i];
+    // junta casas vizinhas sem linha entre elas (a segunda não pode ter nome)
+    const pai = cel.map((_, k) => k), raiz = k => { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
+    for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
+      const a = C(i, j); if (a.vazia) continue;
+      if (i + 1 < NC) { const b = C(i + 1, j); if (!b.vazia && !b.rot && linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p) < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
+      if (j + 1 < NR) { const b = C(i, j + 1); if (!b.vazia && !b.rot && linhaArm(g, cx[i], cy[j + 1], cx[i] + p, cy[j + 1]) < 0.6) pai[raiz((j + 1) * NC + i)] = raiz(j * NC + i); }
+    }
+    const grupos = new Map();
+    cel.forEach((c, k) => { if (c.vazia) return; const r = raiz(k); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(c); });
+    const itens = [];
+    for (const l of grupos.values()) {
+      const i0 = Math.min(...l.map(c => c.i)), i1 = Math.max(...l.map(c => c.i)), j0 = Math.min(...l.map(c => c.j)), j1 = Math.max(...l.map(c => c.j));
+      const cols = i1 - i0 + 1, rows = j1 - j0 + 1, ret = l.length === cols * rows;
+      // cor do fundo: anel logo por dentro da borda do item
+      const x = cx[i0], y = cy[j0], w = cols * p, h = rows * p, vt = [0, 0, 0];
+      for (let t = 0.03; t < 0.97; t += 0.02) for (const [u, v] of [[t, 0.05 * p / h], [t, 1 - 0.05 * p / h], [0.05 * p / w, t], [1 - 0.05 * p / w, t]]) {
+        const o = (Math.round(y + v * h) * W + Math.round(x + u * w)) * 4; vt[corPx(d, o)]++;
+      }
+      const tot = vt[0] + vt[1] + vt[2], cor = vt[1] >= tot * 0.35 && vt[1] > vt[2] ? 4 : vt[2] >= tot * 0.35 && vt[2] > vt[1] ? 5 : 0;
+      itens.push({i: i0, j: j0, cols, rows, x, y, w, h, ret, cor, rot: C(i0, j0).rot});
+    }
+    // pedaço sem nome (ex.: a dobra do Álbum de Selos parece uma linha): junta com o vizinho da esquerda ou de cima
+    // da mesma cor, se os dois formarem um retângulo
+    for (let mudou = true; mudou;) {
+      mudou = false;
+      for (const a of itens) {
+        if (a.rot || a.morto) continue;
+        const viz = itens.find(b => !b.morto && b !== a && b.cor === a.cor && b.ret && a.ret &&
+          ((b.i + b.cols === a.i && b.j === a.j && b.rows === a.rows) || (b.j + b.rows === a.j && b.i === a.i && b.cols === a.cols)));
+        if (!viz) continue;
+        if (viz.i + viz.cols === a.i) viz.cols += a.cols; else viz.rows += a.rows;
+        viz.w = viz.cols * p; viz.h = viz.rows * p; a.morto = true; mudou = true;
+      }
+    }
+    for (let k = itens.length - 1; k >= 0; k--) if (itens[k].morto) itens.splice(k, 1);
+    itens.sort((a, b) => a.j - b.j || a.i - b.i);
+    return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
+  }
+  // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
+  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
+  // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
+  // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
+  function notaAbrev(q, n) {
+    const qt = q.split(" ").filter(Boolean), nt = n.split(" ").filter(Boolean);
+    let k = 0, soma = 0, nq = 0, letras = 0;
+    for (const t of qt) {
+      let best = 0, bk = -1;
+      for (let m = k; m < nt.length; m++) {
+        const u = nt[m];
+        let cp = 0; while (cp < t.length && cp < u.length && t[cp] === u[cp]) cp++;
+        const v = t === u ? 1 : t.length >= 3 && u.startsWith(t) ? 0.92 : t.length >= 4 && u.length >= 4 ? Math.max(dice(t, u) >= 0.7 ? dice(t, u) * 0.92 : 0, cp >= 4 ? Math.min(0.85, 0.6 + 0.05 * cp) : 0) : 0;
+        if (v > best) { best = v; bk = m; }
+        if (best === 1) break;
+      }
+      if (!best) { if (PARADAS.has(t)) continue; return 0; }
+      soma += best * t.length; nq += t.length; letras += t.length; k = bk + 1;
+    }
+    if (!nq || letras < 3) return 0;
+    // nome com muitas palavras importantes não lidas vale um pouco menos
+    const resto = nt.slice(k).filter(u => !PARADAS.has(u)).length;
+    return soma / nq - resto * 0.1;
+  }
+  let ARM_NOMES = null;
+  function nomesArm() {
+    if (ARM_NOMES) return ARM_NOMES;
+    const porPt = {}; for (const id in ITENS) porPt[semAc(nomeItem(ITENS[id]))] = ITENS[id];
+    ARM_NOMES = {porPt, apel: {}};
+    for (const [a, n] of Object.entries(APELIDOS_ARM)) if (porPt[semAc(n)]) ARM_NOMES.apel[a] = porPt[semAc(n)];
+    return ARM_NOMES;
+  }
+  // texto lido + cor (4 roxo / 5 dourado) + tamanho -> item, ou null. O fim do texto pode ter lixo (foto):
+  // testa cada começo do texto e fica com o mais seguro
+  function itemArmazem(texto, cor, cols, rows, ret) {
+    const pal = semAc(texto).split(" ").filter(Boolean); if (!pal.length) return null;
+    if (/^am(ostra)?$/.test(pal[0])) return null;   // amostras: o usuário não quer
+    if (cols > 3 || rows > 3 || !Object.values(ITENS).some(i => i.rarity === cor && ((i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols)))) ret = false;   // tamanho que não existe (balão do jogo por cima)
+    const N = nomesArm(), cabe = i => !ret || (i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols);
+    const cands = Object.values(ITENS).filter(i => i.rarity === cor && i.contactPrice && cabe(i));
+    let melhor = null;
+    for (let k = 1; k <= Math.min(pal.length, 6); k++) {
+      // nome que continua ("Relógio de ...") não para aqui
+      if (k < pal.length && PARADAS.has(pal[k])) continue;
+      const q = pal.slice(0, k).join(" "), qs = q.replace(/ /g, ""); if (qs.length < 3) continue;
+      let best = null, bs = 0, seg = 0;
+      for (const i of cands) {
+        const n = semAc(nomeItem(i));
+        let sc = Math.max(notaAbrev(q, n), dice(qs, n.replace(/ /g, "")));
+        for (const [a, j] of Object.entries(N.apel)) if (j === i) sc = Math.max(sc, q === a || qs === a.replace(/ /g, "") ? 1 : 0, notaAbrev(q, a), dice(qs, a.replace(/ /g, "")));
+        if (sc > bs) { seg = bs; bs = sc; best = i; } else if (sc > seg) seg = sc;
+      }
+      // o começo mais comprido que ainda bate com segurança
+      if (best && bs >= 0.72 && bs - seg >= 0.06) melhor = best;
+    }
+    return melhor;
+  }
+  // recorte do nome do item (canto de cima): item de 1 coluna quebra o nome em 2-3 linhas
+  function recArm(src, it, p, curto) {
+    const larg = Math.min(it.w, p * 2.6), alt = it.cols === 1 && !curto ? 0.64 * p : 0.36 * p;
+    const r = recortar(src, it.x + 0.02 * p, it.y + 0.03 * p, it.x + larg - 0.03 * p, it.y + alt, Math.max(200, larg * 3));
+    if (!r) return null;
+    // letras cinza-claro viram preto no branco (o fundo colorido e a foto atrapalham a leitura)
+    const cx = r.c.getContext("2d"), im = cx.getImageData(0, 0, r.c.width, r.c.height), d = im.data;
+    for (let o = 0; o < d.length; o += 4) {
+      const mn = Math.min(d[o], d[o + 1], d[o + 2]), mx = Math.max(d[o], d[o + 1], d[o + 2]);
+      const v = mn >= 105 && mx - mn <= 45 ? 0 : 255; d[o] = d[o + 1] = d[o + 2] = v;
+    }
+    // tira manchas grandes (a foto do item, se for clara): letra tem no máximo ~0.2 casa de altura
+    const W = r.c.width, H = r.c.height, maxH = 0.22 * p * r.esc, vis = new Uint8Array(W * H), pilha = [];
+    for (let s0 = 0; s0 < W * H; s0++) {
+      if (vis[s0] || d[s0 * 4]) continue;
+      const comp = []; let y0 = H, y1 = 0; pilha.push(s0); vis[s0] = 1;
+      while (pilha.length) {
+        const q = pilha.pop(), x = q % W, y = (q - x) / W; comp.push(q); if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const v of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, y > 0 ? q - W : -1, y < H - 1 ? q + W : -1]) if (v >= 0 && !vis[v] && !d[v * 4]) { vis[v] = 1; pilha.push(v); }
+      }
+      if (y1 - y0 > maxH) for (const q of comp) d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255;
+    }
+    cx.putImageData(im, 0, 0);
+    return r;
+  }
+  // preço do mercado de um item: a leitura mais nova (tela de venda do site) ou a tabela dos vídeos do mercado
+  function precoMercado(id) {
+    const tab = DADOS.mercado && DADOS.mercado[id], tt = tab ? new Date(tab[1] + "T12:00:00").getTime() : 0;
+    let v = null; for (let k = VENDAS.length - 1; k >= 0; k--) if (VENDAS[k].id === id && VENDAS[k].m != null) { v = VENDAS[k]; break; }
+    if (v && v.t >= tt) return {m: v.m, t: v.t, lq: v.lq};
+    return tab ? {m: tab[0], t: tt, tab: true} : null;
+  }
+  function decisao(i) {
+    const pm = precoMercado(i.id); if (!pm) return {onde: "?", ganho: null};
+    const ganho = pm.m - i.contactPrice;
+    return {onde: ganho >= (VENDA_LIM[i.rarity] || 1e12) ? "MERCADO" : "CONTATO", ganho, pm};
+  }
+  const ARM = {res: null, t: 0, visto: 0, cache: new Map(), fila: [], ocup: false, lidos: 0};
+  let pipA = null;
+  // assinatura do nome (blocos claros/escuros): o mesmo item lido de novo não precisa de outra leitura
+  function assinArm(id, it, p) {
+    const d = id.data, W = id.width, larg = Math.min(it.w, p * 2.6), alt = it.cols === 1 ? 0.64 * p : 0.36 * p;
+    let s = it.cols + "x" + it.rows + "c" + it.cor + ":";
+    for (let by = 0; by < 4; by++) for (let bx = 0; bx < 10; bx++) {
+      let n = 0, c = 0;
+      for (let yy = 0; yy < 3; yy++) for (let xx = 0; xx < 3; xx++) {
+        const x = Math.round(it.x + 0.02 * p + (bx + (xx + 0.5) / 3) * (larg - 0.05 * p) / 10), y = Math.round(it.y + 0.03 * p + (by + (yy + 0.5) / 3) * (alt - 0.03 * p) / 4);
+        const o = (y * W + x) * 4, mn = Math.min(d[o], d[o + 1], d[o + 2]), mx = Math.max(d[o], d[o + 1], d[o + 2]); n++; if (mn >= 105 && mx - mn <= 45) c++;
+      }
+      s += c >= 2 ? "1" : "0";
+    }
+    return s;
+  }
+  function verArmazem(src, id, img, agora) {
+    if (!pipA || pipA.closed || agora - ARM.t < 700) return;
+    ARM.t = agora;
+    const r = acharArmazem(id, img);
+    if (!r || r.itens.filter(it => it.rot).length < 3) { desenharArmazem(); return; }
+    ARM.visto = Date.now();
+    for (const it of r.itens) {
+      if (!it.cor || !it.rot) continue;
+      it.sig = assinArm(id, it, r.p);
+      const c = ARM.cache.get(it.sig);
+      if (c) { it.item = c.item; it.texto = c.texto; continue; }
+      if (ARM.fila.some(f => f.sig === it.sig)) { it.lendo = true; continue; }
+      const c1 = recArm(src, it, r.p), c2 = it.cols === 1 ? recArm(src, it, r.p, true) : null;
+      if (c1) { ARM.fila.push({sig: it.sig, c1, c2, cor: it.cor, cols: it.cols, rows: it.rows, ret: it.ret}); it.lendo = true; }
+    }
+    ARM.res = r;
+    lerFilaArm();
+    desenharArmazem();
+  }
+  async function lerFilaArm() {
+    if (ARM.ocup || !ARM.fila.length) return;
+    if (!worker2 || ocr2Ocupado || vendaOcup) { setTimeout(lerFilaArm, 300); return; }
+    ARM.ocup = true; ocr2Ocupado = true;
+    try {
+      while (ARM.fila.length) {
+        const f = ARM.fila.shift();
+        let t = (await worker2.recognize(f.c1.c)).data.text.trim().replace(/\s+/g, " ");
+        let item = itemArmazem(t, f.cor, f.cols, f.rows, f.ret);
+        if (!item && f.c2) { const t2 = (await worker2.recognize(f.c2.c)).data.text.trim().replace(/\s+/g, " "); item = itemArmazem(t2, f.cor, f.cols, f.rows, f.ret); if (item) t = t2; }
+        ARM.cache.set(f.sig, {item, texto: t}); ARM.lidos++;
+        if (ARM.cache.size > 600) ARM.cache.delete(ARM.cache.keys().next().value);
+        if (ARM.res) for (const it of ARM.res.itens) if (it.sig === f.sig) { it.item = item; it.texto = t; it.lendo = false; }
+        desenharArmazem();
+      }
+    } catch (e) { console.warn("armazém", e); }
+    finally { ARM.ocup = false; ocr2Ocupado = false; }
+  }
+  const kCurto = v => v >= 1e6 ? (v / 1e6).toFixed(1).replace(".", ",") + "M" : v >= 1000 ? Math.round(v / 1000) + "K" : String(Math.round(v));
+  function armazemHtml(larg) {
+    const r = ARM.res;
+    const datas = Object.values(DADOS.mercado || {}).map(v => v[1]).sort(), dt = datas.length ? datas[datas.length - 1].split("-").reverse().slice(0, 2).join("/") : "-";
+    const idade = ARM.visto ? Math.round((Date.now() - ARM.visto) / 1000) : null;
+    const quando = idade == null ? "abra o armazém no jogo" : idade <= 2 ? "lido agora" : `lido há ${idade < 60 ? idade + " s" : Math.round(idade / 60) + " min"}`;
+    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt}</span></div>
+      <div class="arm-leg"><span class="v">✓ verde</span> = vender no mercado <span class="x">✕ vermelho</span> = vender no contato <span class="a">apagado</span> = não é roxo/dourado</div>`;
+    if (!r) return h + `<div class="empty">Abra o armazém no jogo com o "Ouvir o jogo" ligado (compartilhando a janela do jogo). O radar lê os itens roxos e dourados que aparecem na tela.</div>`;
+    const cel = Math.max(26, Math.min(86, Math.floor((larg - 4) / r.NC))), W = cel * r.NC, H = cel * r.NR;
+    let nm = 0, nc = 0, ler = 0, caixas = "", fundo = "";
+    for (const it of r.itens) {
+      let cols = it.cols, rows = it.rows;
+      const i = it.item;
+      // tamanho do item conhecido: usa ele (o balão do jogo por cima pode ter aumentado a caixa)
+      if (i) { const [a, b] = i.size; if (!(a === cols && b === rows) && !(a === rows && b === cols)) { if (a <= cols && b <= rows) { cols = a; rows = b; } else if (b <= cols && a <= rows) { cols = b; rows = a; } } }
+      const st = `left:${it.i * cel}px;top:${it.j * cel}px;width:${cols * cel - 3}px;height:${rows * cel - 3}px`;
+      if (!i) {
+        if (it.lendo) ler++;
+        // caixa grande demais (balão do jogo por cima juntou casas): desenha casa por casa
+        if (cols > 3 || rows > 3) { for (let a = 0; a < cols; a++) for (let b = 0; b < rows; b++) fundo += `<div class="arm-it apag" style="left:${(it.i + a) * cel}px;top:${(it.j + b) * cel}px;width:${cel - 3}px;height:${cel - 3}px"></div>`; }
+        else fundo += `<div class="arm-it apag${it.lendo ? " lendo" : ""}" style="${st}"></div>`;
+        continue;
+      }
+      const dc = decisao(i), mk = dc.onde === "MERCADO", ct = dc.onde === "CONTATO";
+      if (mk) nm++; else if (ct) nc++;
+      const nome = nomeItem(i).replace(/ \(.*\)$/, "");
+      const pe = mk ? `${cols > 1 ? "mercado " : ""}+${kCurto(dc.ganho)}` : ct ? "contato" : "sem preço";
+      caixas += `<div class="arm-it ${i.rarity === 5 ? "dour" : "roxo"} ${mk ? "mk" : ct ? "ct" : "sp"}${cols === 1 ? " c1" : ""}" style="${st}" title="${nome} · contato ${kfmtV(i.contactPrice)} · mercado ${dc.pm ? kfmtV(dc.pm.m) : "?"}"><span class="nm">${nome}</span><i>${mk ? "✓" : ct ? "✕" : "?"}</i><span class="pe">${pe}</span></div>`;
+    }
+    h += `<div class="arm-grade" style="width:${W}px;height:${H}px;--cel:${cel}px">${fundo}${caixas}</div>`;
+    h += `<div class="arm-res">Mercado: <b class="v">${nm} itens</b> · Contato: <b class="x">${nc} itens</b>${ler ? ` <span class="muted">· lendo ${ler}...</span>` : ""}</div>`;
+    return h;
+  }
+  function desenharArmazem() {
+    if (!pipA || pipA.closed) return;
+    const d = pipA.document.getElementById("armlista"); if (d) d.innerHTML = armazemHtml(pipA.innerWidth - 24);
+  }
+  async function abrirArmazem() {
+    try {
+      if (pipA && !pipA.closed) { pipA.focus(); return; }
+      if ("documentPictureInPicture" in window) pipA = await documentPictureInPicture.requestWindow({width: 560, height: 640});
+      else { pipA = window.open("", "radar-armazem", "width=560,height=660"); if (!pipA) return; pipA.document.write("<!doctype html><html><head><meta charset=utf-8></head><body></body></html>"); pipA.document.close(); }
+      const doc = pipA.document;
+      doc.title = "Armazém";
+      for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
+      doc.documentElement.classList.add("pip");
+      doc.body.innerHTML = `<div id="armlista"></div>`;
+      pipA.addEventListener("resize", () => desenharArmazem());
+      pipA.addEventListener("pagehide", () => { pipA = null; });
+      const tick = setInterval(() => { if (!pipA || pipA.closed) { clearInterval(tick); return; } desenharArmazem(); }, 2000);
+      desenharArmazem();
+    } catch (e) { setStatus("Não consegui abrir a janela do armazém: " + (e.message || e)); }
+  }
   let ultVer = -1, ultHover = null, ultUlt = null;
   function desenhar(forcar) {
     const hv = caixaAtual();
@@ -1216,7 +1525,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {__rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {abrirArmazem, armazemHtml, get __ARM() { return ARM; }, set __pipA(v) { pipA = v; }, verArmazem, __recArm: recArm, __arm: acharArmazem, itemArmazem, __rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();

@@ -139,6 +139,18 @@ select{background:var(--card2);color:var(--txt);border:1px solid var(--line);bor
 .lverm{background:linear-gradient(90deg,#c0203a,#e5534b);color:#fff;font-weight:800;font-size:14px;border-radius:7px;padding:6px 9px;margin-top:12px;box-shadow:0 0 14px #e5534b66}
 .lchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.lchip{border:1px solid #2a3a40;border-radius:6px;padding:2px 6px;font-size:11px;color:#9fc3cc;background:#0e171b;white-space:nowrap}
 .lchip em{font-style:normal;opacity:.55}.lchip.r{border-color:#e5534b;background:#3a1015;color:#ffb3b0;font-weight:700}.lchip.m{border-color:#e8b53a;background:#2a210d;color:#ffd98a}.lchip.aqui{outline:2px solid #e9fbff;outline-offset:1px}
+.arm-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:2px 0 6px}.arm-top b{font-family:Rajdhani,sans-serif;font-size:22px;letter-spacing:5px;color:#5fe6ff}.arm-top span{font-size:11px;color:#8aa3ad}
+.arm-leg{font-size:11px;color:#8aa3ad;margin-bottom:8px}.arm-leg .v,.arm-res .v{color:#3ddc97;font-weight:700}.arm-leg .x,.arm-res .x{color:#ff5a78;font-weight:700}.arm-leg .a{opacity:.6}
+.arm-grade{position:relative;border:1px solid #1c2a30;background:#081014;margin:0 auto}
+.arm-it{position:absolute;box-sizing:border-box;border:1.5px solid #1c2a30;border-radius:5px;overflow:hidden;padding:2px 4px;font-size:calc(var(--cel) * .16);line-height:1.1;color:#dfe9ee;margin:1.5px}
+.arm-it.apag{background:#0d161b;border-color:#1f2e36}.arm-it.lendo{border-style:dashed}
+.arm-it.roxo{background:#17122b;border-color:#9b6bff}.arm-it.dour{background:#241c10;border-color:#e0a83a}
+.arm-it .nm{display:block;max-height:2.3em;overflow:hidden}.arm-it i{position:absolute;right:4px;top:calc(var(--cel) * .22);font-style:normal;font-weight:900;font-size:calc(var(--cel) * .28)}
+.arm-it .pe{position:absolute;left:4px;right:2px;bottom:4px;font-family:ui-monospace,Consolas,monospace;font-weight:700;font-size:calc(var(--cel) * .15);white-space:nowrap;overflow:hidden}
+.arm-it::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px}
+.arm-it.mk i,.arm-it.mk .pe{color:#3ddc97}.arm-it.mk::after{background:#3ddc97}.arm-it.ct i,.arm-it.ct .pe{color:#ff5a78}.arm-it.ct::after{background:#ff5a78}.arm-it.sp i,.arm-it.sp .pe{color:#8aa3ad}
+.arm-it.c1 .nm{max-height:3.4em;font-size:calc(var(--cel) * .15);word-break:break-word}.arm-it.c1 i{top:auto;bottom:calc(var(--cel) * .2);font-size:calc(var(--cel) * .24)}.arm-it.c1 .pe{font-size:calc(var(--cel) * .16)}
+.arm-res{margin-top:8px;font-size:13px;color:#8aa3ad}
 .vrow{display:flex;align-items:center;gap:8px;border:1px solid #1c2a30;border-left:3px solid var(--c);border-radius:8px;padding:6px 8px;margin-top:6px;background:#0c1418}
 .vic{width:34px;height:34px;flex:none;border-radius:6px;background:#121c21;display:grid;place-items:center;overflow:hidden}.vic img{max-width:32px;max-height:32px}
 .vnm{flex:1;font-size:12.5px;font-weight:700;min-width:0}.vnm small{display:block;font-weight:400;color:#7d95a3;font-size:10.5px}
@@ -269,6 +281,7 @@ input{accent-color:#38c6f0}
     <div id="venda1"></div>
     <div style="margin-top:10px" class="row">
       <button class="btn" id="vendajan">Abrir janela de venda</button>
+      <button class="btn" id="armjan" title="Lê o armazém e marca: ✓ vender no mercado, ✕ vender no contato">Radar do armazém</button>
       <button class="btn" id="vendalimpar">Limpar histórico</button>
     </div>
   </div>
@@ -922,6 +935,7 @@ function enviarCelular() {
   fetch("https://ntfy.sh/" + canal, {method: "POST", body: JSON.stringify(pacote())}).catch(() => {});
 }
 $("vendajan").onclick = () => Visao.abrirVenda();
+$("armjan").onclick = () => Visao.abrirArmazem();
 $("vendalimpar").onclick = () => Visao.limparVendas();
 Visao.desenharVenda();
 $("celular").onclick = () => {

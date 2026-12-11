@@ -17,6 +17,14 @@ dados = {
   'tiposPt': tipos_pt,
   'apelidos': NOMES_PT,
 }
+# preços do mercado (tirados dos vídeos do usuário): nome em português -> [preço, data]
+VENDA = os.path.join(AQUI, '..', '..', 'venda', 'precos-mercado.json')
+if os.path.exists(VENDA):
+    npt = dados['nomesPt']; por_pt = {npt.get(i['name'], i['name']): i['id'] for i in d['items']}
+    mk = json.load(open(VENDA, encoding='utf-8'))
+    falta = [n for n in mk if n not in por_pt]
+    assert not falta, falta
+    dados['mercado'] = {por_pt[n]: v for n, v in mk.items()}
 sons = {}
 for n in sorted(os.listdir(SONS)):
     if n.endswith('.ogg'):
