@@ -1262,7 +1262,7 @@ const Visao = (() => {
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
-  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
   const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
   // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
   // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
@@ -1292,13 +1292,15 @@ const Visao = (() => {
     const porPt = {}; for (const id in ITENS) porPt[semAc(nomeItem(ITENS[id]))] = ITENS[id];
     ARM_NOMES = {porPt, apel: {}};
     for (const [a, n] of Object.entries(APELIDOS_ARM)) if (porPt[semAc(n)]) ARM_NOMES.apel[a] = porPt[semAc(n)];
+    for (const x of DADOS.extras || []) for (const a of x.apelidos || []) ARM_NOMES.apel[a] = ITENS[x.id];
     return ARM_NOMES;
   }
   // texto lido + cor (4 roxo / 5 dourado) + tamanho -> item, ou null. O fim do texto pode ter lixo (foto):
   // testa cada começo do texto e fica com o mais seguro
   function itemArmazem(texto, cor, cols, rows, ret) {
     const pal = semAc(texto).split(" ").filter(Boolean); if (!pal.length) return null;
-    if (/^am(ostra)?$/.test(pal[0])) return null;   // amostras: o usuário não quer
+    // amostras do evento (Turva, Purificada, Ativa): o usuário não quer. A Amostra Biológica entra
+    if (/^am(ostra)?$/.test(pal[0]) && !/^b/.test(pal[1] || "")) return null;
     if (cols > 3 || rows > 3 || !Object.values(ITENS).some(i => i.rarity === cor && ((i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols)))) ret = false;   // tamanho que não existe (balão do jogo por cima)
     const N = nomesArm(), cabe = i => !ret || (i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols);
     const cands = Object.values(ITENS).filter(i => i.rarity === cor && i.contactPrice && cabe(i));

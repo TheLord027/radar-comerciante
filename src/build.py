@@ -25,6 +25,12 @@ if os.path.exists(VENDA):
     falta = [n for n in mk if n not in por_pt]
     assert not falta, falta
     dados['mercado'] = {por_pt[n]: v for n, v in mk.items()}
+# itens do armazém que não caem do comerciante (preços lidos na tela de venda do usuário)
+EXTRAS = os.path.join(AQUI, '..', '..', 'venda', 'itens-extras.json')
+if os.path.exists(EXTRAS):
+    dados['extras'] = json.load(open(EXTRAS, encoding='utf-8'))
+    dados.setdefault('mercado', {})
+    for x in dados['extras']: dados['mercado'][x['id']] = x['mercado']
 sons = {}
 for n in sorted(os.listdir(SONS)):
     if n.endswith('.ogg'):

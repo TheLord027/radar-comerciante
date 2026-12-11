@@ -347,6 +347,7 @@ const SONS = /*SONS*/null;
 "use strict";
 // ======================= dados / chances =======================
 const ITENS = {}; for (const i of DADOS.items) ITENS[i.id] = i;
+for (const i of DADOS.extras || []) ITENS[i.id] = i;   // itens só do armazém (sem som, fora do comerciante)
 const TIPOS = {}; for (const t of DADOS.types) TIPOS[t.id] = t.name;
 const MAPA_PT = {"Farm":"Fazenda","Valley":"Vale","Northridge":"Northridge","Armory":"Arsenal","TV Station":"Estação de TV","Airport":"Aeroporto"};
 const MODO_PT = {"Normal":"Normal","Lockdown":"Lockdown","Forbidden":"Proibido","Infection":"Infectado","SevereInfection":"Infecção Severa"};
