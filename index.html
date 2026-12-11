@@ -2851,11 +2851,17 @@ const Visao = (() => {
       cel.push({i, j, x, y, vazia: esc / n > 0.93, rot: temRotulo(id, x, y, p)});
     }
     const C = (i, j) => cel[j * NC + i];
+    // nome que pode ser continuação do nome da casa da esquerda (texto da esquerda chega até a borda)
+    const claroPx = (xx, yy) => { const o = (Math.round(yy) * W + Math.round(xx)) * 4, mn = Math.min(d[o], d[o + 1], d[o + 2]), mx = Math.max(d[o], d[o + 1], d[o + 2]); return mn >= 120 && mx - mn <= 40; };
+    for (const c of cel) if (c.rot && c.i > 0) {
+      let n = 0; for (let ty = 0.06; ty <= 0.22; ty += 0.02) for (let tx = 0.8; tx <= 0.97; tx += 0.02) if (claroPx(c.x - p + tx * p, c.y + ty * p)) n++;
+      c.rotFraco = n >= 3;
+    }
     // junta casas vizinhas sem linha entre elas (a segunda não pode ter nome)
     const pai = cel.map((_, k) => k), raiz = k => { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
     for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
       const a = C(i, j); if (a.vazia) continue;
-      if (i + 1 < NC) { const b = C(i + 1, j); if (!b.vazia && !b.rot && linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p) < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
+      if (i + 1 < NC) { const b = C(i + 1, j), lb = linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p); if (!b.vazia && (!b.rot || (lb < 0.45 && b.rotFraco)) && lb < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
       if (j + 1 < NR) { const b = C(i, j + 1); if (!b.vazia && !b.rot && linhaArm(g, cx[i], cy[j + 1], cx[i] + p, cy[j + 1]) < 0.6) pai[raiz((j + 1) * NC + i)] = raiz(j * NC + i); }
     }
     const grupos = new Map();
@@ -2896,14 +2902,15 @@ const Visao = (() => {
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
-  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
   const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
   // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
   // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
-  function notaAbrev(q, n) {
+  // solto: a última palavra lida pode estar muito errada (só a primeira letra certa): vale pouco, mas não zera
+  function notaAbrev(q, n, solto) {
     const qt = q.split(" ").filter(Boolean), nt = n.split(" ").filter(Boolean);
     let k = 0, soma = 0, nq = 0, letras = 0;
-    for (const t of qt) {
+    for (const [ix, t] of qt.entries()) {
       let best = 0, bk = -1;
       for (let m = k; m < nt.length; m++) {
         const u = nt[m];
@@ -2912,6 +2919,7 @@ const Visao = (() => {
         if (v > best) { best = v; bk = m; }
         if (best === 1) break;
       }
+      if (!best && solto && ix === qt.length - 1 && ix > 0 && t.length >= 3 && k < nt.length && nt[k][0] === t[0] && !PARADAS.has(t)) { best = 0.6; bk = k; }
       if (!best) { if (PARADAS.has(t)) continue; return 0; }
       soma += best * t.length; nq += t.length; letras += t.length; k = bk + 1;
     }
@@ -2935,25 +2943,34 @@ const Visao = (() => {
     const pal = semAc(texto).split(" ").filter(Boolean); if (!pal.length) return null;
     // amostras do evento (Turva, Purificada, Ativa): o usuário não quer. A Amostra Biológica entra
     if (/^am(ostra)?$/.test(pal[0]) && !/^b/.test(pal[1] || "")) return null;
-    if (pal[0] === "moeda" && !/^com/.test(pal[1] || "")) return null;   // Moeda Inverno não é a Moeda Comemorativa (preço ainda desconhecido)
+    // Moeda Inverno não é a Moeda Comemorativa (preço ainda desconhecido)
+    if (pal[0] === "moeda") { if (!/^c/.test(pal[1] || "")) return null; const mc = nomesArm().apel["moeda comemor"]; return mc && mc.rarity === cor ? mc : null; }
     if (cols > 3 || rows > 3 || !Object.values(ITENS).some(i => i.rarity === cor && ((i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols)))) ret = false;   // tamanho que não existe (balão do jogo por cima)
     const N = nomesArm(), cabe = i => !ret || (i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols);
     const cands = Object.values(ITENS).filter(i => i.rarity === cor && i.contactPrice && cabe(i));
-    let melhor = null;
-    for (let k = 1; k <= Math.min(pal.length, 6); k++) {
-      // nome que continua ("Relógio de ...") não para aqui
-      if (k < pal.length && PARADAS.has(pal[k])) continue;
-      const q = pal.slice(0, k).join(" "), qs = q.replace(/ /g, ""); if (qs.length < 3) continue;
+    const avaliar = (k, solto) => {
+      const q = pal.slice(0, k).join(" "), qs = q.replace(/ /g, ""); if (qs.length < 3) return null;
       let best = null, bs = 0, seg = 0;
       for (const i of cands) {
         const n = semAc(nomeItem(i));
-        let sc = Math.max(notaAbrev(q, n), dice(qs, n.replace(/ /g, "")));
-        for (const [a, j] of Object.entries(N.apel)) if (j === i) sc = Math.max(sc, q === a || qs === a.replace(/ /g, "") ? 1 : 0, notaAbrev(q, a), dice(qs, a.replace(/ /g, "")));
+        let sc = Math.max(notaAbrev(q, n, solto), dice(qs, n.replace(/ /g, "")));
+        for (const [a, j] of Object.entries(N.apel)) if (j === i) sc = Math.max(sc, q === a || qs === a.replace(/ /g, "") ? 1 : 0, notaAbrev(q, a, solto), dice(qs, a.replace(/ /g, "")));
         if (sc > bs) { seg = bs; bs = sc; best = i; } else if (sc > seg) seg = sc;
       }
-      // o começo mais comprido que ainda bate com segurança
       // caixa com tamanho estranho (balão do jogo por cima, casas juntadas): só nome quase exato
-      if (best && bs >= (ret ? 0.72 : 0.9) && bs - seg >= 0.06) melhor = best;
+      return best && bs >= (ret ? 0.72 : 0.9) && bs - seg >= 0.06 ? best : null;
+    };
+    let melhor = null;
+    // o começo mais comprido do texto que ainda bate com segurança (o fim pode ser lixo da foto).
+    // Nome que continua ("Relógio de ...") não para no "Relógio" nem no "de"
+    for (let k = 1; k <= Math.min(pal.length, 6); k++) {
+      if ((k < pal.length && PARADAS.has(pal[k])) || PARADAS.has(pal[k - 1])) continue;
+      melhor = avaliar(k, k === pal.length || k === 6) || melhor;
+    }
+    // nada: tenta parar antes do "de" ("Kit de limpeza de", "Cart. de JAGE"), com 2+ palavras de verdade
+    if (!melhor) for (let k = Math.min(pal.length, 6); k >= 2 && !melhor; k--) {
+      if (pal.slice(0, k).filter(w => !PARADAS.has(w)).length < 2 || PARADAS.has(pal[k - 1])) continue;
+      melhor = avaliar(k, true);
     }
     return melhor;
   }
@@ -3029,9 +3046,18 @@ const Visao = (() => {
     // Leituras seguintes só completam: item reconhecido onde antes não tinha, e só com o armazém na mesma posição.
     // "Limpar" lê de novo.
     const B = ARM.res;
-    if (!B) ARM.res = r;
-    else if (B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4 && Math.abs(B.y0 - r.y0) < r.p / 4) {
-      const cobre = (a, b) => a.i < b.i + b.cols && b.i < a.i + a.cols && a.j < b.j + b.rows && b.j < a.j + a.rows;
+    const cobre = (a, b) => a.i < b.i + b.cols && b.i < a.i + a.cols && a.j < b.j + b.rows && b.j < a.j + a.rows;
+    const mesmaPos = B && B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4 && Math.abs(B.y0 - r.y0) < r.p / 4;
+    // o armazém mudou de verdade (rolou, organizou, vendeu/moveu itens): se continuar diferente em 2 leituras, lê de novo.
+    // (o balão do jogo só estraga 1 ou 2 itens, então não conta)
+    let conflitos = 0;
+    if (B && mesmaPos) for (const it of r.itens) {
+      if (!it.item) continue;
+      for (const b of B.itens) if (b.item && cobre(b, it) && (b.item !== it.item || b.i !== it.i || b.j !== it.j)) { conflitos++; break; }
+    }
+    ARM.mudou = B && (!mesmaPos || conflitos >= 3) ? (ARM.mudou || 0) + 1 : 0;
+    if (!B || ARM.mudou >= 2) { ARM.res = r; ARM.mudou = 0; }
+    else if (mesmaPos) {
       for (const it of r.itens) {
         const sob = B.itens.filter(b => cobre(b, it));
         if (it.item || it.bobina || it.lendo) {
