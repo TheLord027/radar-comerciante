@@ -1446,30 +1446,50 @@ const Visao = (() => {
       if (c1) { ARM.fila.push({sig: it.sig, c1, c2, cor: it.cor, cols: it.cols, rows: it.rows, ret: it.ret}); it.lendo = true; }
     }
     // fica com a primeira leitura (o nome do item que o jogo mostra com o mouse em cima não estraga mais nada).
-    // Leituras seguintes só completam: item reconhecido onde antes não tinha, e só com o armazém na mesma posição.
+    // Leituras seguintes só completam: item reconhecido onde antes não tinha. O armazém rolado é juntado:
+    // acha quantas linhas a tela andou comparando os itens, e vai somando as linhas novas (armazém inteiro).
     // "Limpar" lê de novo.
+    for (const it of r.itens) it.borda = it.j === 0 || it.j + it.rows >= r.NR;
     const B = ARM.res;
     const cobre = (a, b) => a.i < b.i + b.cols && b.i < a.i + a.cols && a.j < b.j + b.rows && b.j < a.j + a.rows;
-    const mesmaPos = B && B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4 && Math.abs(B.y0 - r.y0) < r.p / 4;
-    // o armazém mudou de verdade (rolou, organizou, vendeu/moveu itens): se continuar diferente em 2 leituras, lê de novo.
-    // (o balão do jogo só estraga 1 ou 2 itens, então não conta)
-    let conflitos = 0;
-    if (B && mesmaPos) for (const it of r.itens) {
-      if (!it.item) continue;
-      for (const b of B.itens) if (b.item && cobre(b, it) && (b.item !== it.item || b.i !== it.i || b.j !== it.j)) { conflitos++; break; }
+    let s = null, conflitos = 0;
+    if (B && B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4) {
+      let bs = -1;
+      for (let k = -r.NR; k <= B.NR; k++) {
+        let ok = 0, ruim = 0;
+        for (const it of r.itens) {
+          if (!it.rot || !it.cor || it.borda) continue;
+          const J = it.j + k; if (J < 0 || J + it.rows > B.NR) continue;
+          const b = B.itens.find(b => b.i === it.i && b.j === J && !b.borda);
+          if (b && b.cols === it.cols && b.rows === it.rows && b.cor === it.cor && !(b.item && it.item && b.item !== it.item)) ok++; else ruim++;
+        }
+        const nota = ok - ruim * 0.5 - Math.abs(k - (ARM.s || 0)) * 0.01;
+        if (ok >= 3 && ok >= ruim * 2 && nota > bs) { bs = nota; s = k; }
+      }
+      // itens reconhecidos que não batem com o guardado (balão do jogo estraga 1 ou 2; 3 ou mais = armazém mudou)
+      if (s !== null) for (const it of r.itens) {
+        if (!it.item || it.borda) continue;
+        const J = it.j + s;
+        for (const b of B.itens) if (b.item && !b.borda && b.i < it.i + it.cols && it.i < b.i + b.cols && b.j < J + it.rows && J < b.j + b.rows && (b.item !== it.item || b.i !== it.i || b.j !== J)) { conflitos++; break; }
+      }
     }
-    ARM.mudou = B && (!mesmaPos || conflitos >= 3) ? (ARM.mudou || 0) + 1 : 0;
-    if (!B || ARM.mudou >= 2) { ARM.res = r; ARM.mudou = 0; }
-    else if (mesmaPos) {
+    ARM.mudou = B && (s === null || conflitos >= 3) ? (ARM.mudou || 0) + 1 : 0;
+    if (!B || ARM.mudou >= 2) { ARM.res = r; ARM.mudou = 0; ARM.s = 0; }
+    else if (s !== null) {
+      ARM.s = s;
+      // rolou acima do começo guardado: empurra o guardado para baixo
+      if (s < 0) { for (const b of B.itens) b.j -= s; B.NR -= s; s = 0; ARM.s = 0; }
       for (const it of r.itens) {
+        it.j += s;
         const sob = B.itens.filter(b => cobre(b, it));
         if (it.item || it.bobina || it.lendo) {
-          if (sob.some(b => b.item || b.bobina || b.lendo)) continue;
+          // o guardado vale, a não ser que tenha sido lido cortado na beira da tela e agora está inteiro
+          if (sob.some(b => (b.item || b.bobina || b.lendo) && !(b.borda && !it.borda))) continue;
           for (const b of sob) B.itens.splice(B.itens.indexOf(b), 1);
           B.itens.push(it);
         } else if (!sob.length) B.itens.push(it);
       }
-      if (r.NR > B.NR) B.NR = r.NR;
+      B.NR = Math.max(B.NR, r.NR + s);
     }
     lerFilaArm();
     desenharArmazem();
