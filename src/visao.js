@@ -1236,7 +1236,7 @@ const Visao = (() => {
         const o = (Math.round(y + v * h) * W + Math.round(x + u * w)) * 4; vt[corPx(d, o)]++;
       }
       const tot = vt[0] + vt[1] + vt[2], cor = vt[1] >= tot * 0.35 && vt[1] > vt[2] ? 4 : vt[2] >= tot * 0.35 && vt[2] > vt[1] ? 5 : 0;
-      itens.push({i: i0, j: j0, cols, rows, x, y, w, h, ret, cor, rot: C(i0, j0).rot});
+      itens.push({i: i0, j: j0, cols, rows, x, y, w, h, ret, cor, rot: C(i0, j0).rot, n: l.length});
     }
     // pedaço sem nome (ex.: a dobra do Álbum de Selos parece uma linha): junta com o vizinho da esquerda ou de cima
     // da mesma cor, se os dois formarem um retângulo
@@ -1246,11 +1246,17 @@ const Visao = (() => {
         if (a.rot || a.morto) continue;
         const viz = itens.find(b => !b.morto && b !== a && b.cor === a.cor && b.ret && a.ret &&
           ((b.i + b.cols === a.i && b.j === a.j && b.rows === a.rows) || (b.j + b.rows === a.j && b.i === a.i && b.cols === a.cols)));
-        if (!viz) continue;
-        if (viz.i + viz.cols === a.i) viz.cols += a.cols; else viz.rows += a.rows;
-        viz.w = viz.cols * p; viz.h = viz.rows * p; a.morto = true; mudou = true;
+        if (viz) {
+          if (viz.i + viz.cols === a.i) viz.cols += a.cols; else viz.rows += a.rows;
+          viz.n += a.n; viz.w = viz.cols * p; viz.h = viz.rows * p; a.morto = true; mudou = true; continue;
+        }
+        // pedaço sem nome dentro do retângulo de um item com nome (ex.: linha da foto da Bobina): é do item
+        const dono = itens.find(b => !b.morto && b !== a && b.rot && b.cor === a.cor && !b.ret && a.i >= b.i && a.j >= b.j && a.i + a.cols <= b.i + b.cols && a.j + a.rows <= b.j + b.rows);
+        if (dono) { dono.n += a.n; dono.ret = dono.n === dono.cols * dono.rows; a.morto = true; mudou = true; }
       }
     }
+    // 3x3 = Bobina (o único item de 9 casas; não é do comerciante)
+    for (const a of itens) if (!a.morto && a.rot && a.cols === 3 && a.rows === 3 && a.ret) a.bobina = true;
     for (let k = itens.length - 1; k >= 0; k--) if (itens[k].morto) itens.splice(k, 1);
     itens.sort((a, b) => a.j - b.j || a.i - b.i);
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
@@ -1268,7 +1274,7 @@ const Visao = (() => {
       for (let m = k; m < nt.length; m++) {
         const u = nt[m];
         let cp = 0; while (cp < t.length && cp < u.length && t[cp] === u[cp]) cp++;
-        const v = t === u ? 1 : t.length >= 3 && u.startsWith(t) ? 0.92 : t.length >= 4 && u.length >= 4 ? Math.max(dice(t, u) >= 0.7 ? dice(t, u) * 0.92 : 0, cp >= 4 ? Math.min(0.85, 0.6 + 0.05 * cp) : 0) : 0;
+        const v = t === u ? 1 : t.length >= 3 && u.startsWith(t) ? 0.92 : t.length >= 4 && u.length >= 4 ? Math.max(dice(t, u) >= 0.7 ? dice(t, u) * 0.92 : 0, cp >= 4 ? Math.min(0.85, 0.5 + 0.05 * cp) : 0) : 0;
         if (v > best) { best = v; bk = m; }
         if (best === 1) break;
       }
@@ -1373,7 +1379,7 @@ const Visao = (() => {
     if (!r || r.itens.filter(it => it.rot).length < 3) { desenharArmazem(); return; }
     ARM.visto = Date.now();
     for (const it of r.itens) {
-      if (!it.cor || !it.rot) continue;
+      if (!it.cor || !it.rot || it.bobina) continue;
       it.sig = assinArm(id, it, r.p);
       const c = ARM.cache.get(it.sig);
       if (c) { it.item = c.item; it.texto = c.texto; continue; }
@@ -1381,10 +1387,27 @@ const Visao = (() => {
       const c1 = recArm(src, it, r.p), c2 = it.cols === 1 ? recArm(src, it, r.p, true) : null;
       if (c1) { ARM.fila.push({sig: it.sig, c1, c2, cor: it.cor, cols: it.cols, rows: it.rows, ret: it.ret}); it.lendo = true; }
     }
-    ARM.res = r;
+    // fica com a primeira leitura (o nome do item que o jogo mostra com o mouse em cima não estraga mais nada).
+    // Leituras seguintes só completam: item reconhecido onde antes não tinha, e só com o armazém na mesma posição.
+    // "Limpar" lê de novo.
+    const B = ARM.res;
+    if (!B) ARM.res = r;
+    else if (B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4 && Math.abs(B.y0 - r.y0) < r.p / 4) {
+      const cobre = (a, b) => a.i < b.i + b.cols && b.i < a.i + a.cols && a.j < b.j + b.rows && b.j < a.j + a.rows;
+      for (const it of r.itens) {
+        const sob = B.itens.filter(b => cobre(b, it));
+        if (it.item || it.bobina || it.lendo) {
+          if (sob.some(b => b.item || b.bobina || b.lendo)) continue;
+          for (const b of sob) B.itens.splice(B.itens.indexOf(b), 1);
+          B.itens.push(it);
+        } else if (!sob.length) B.itens.push(it);
+      }
+      if (r.NR > B.NR) B.NR = r.NR;
+    }
     lerFilaArm();
     desenharArmazem();
   }
+  function limparArmazem() { ARM.res = null; ARM.cache.clear(); ARM.fila = []; ARM.visto = 0; ARM.t = 0; desenharArmazem(); }
   async function lerFilaArm() {
     if (ARM.ocup || !ARM.fila.length) return;
     if (!worker2 || ocr2Ocupado || vendaOcup) { setTimeout(lerFilaArm, 300); return; }
@@ -1409,7 +1432,7 @@ const Visao = (() => {
     const datas = Object.values(DADOS.mercado || {}).map(v => v[1]).sort(), dt = datas.length ? datas[datas.length - 1].split("-").reverse().slice(0, 2).join("/") : "-";
     const idade = ARM.visto ? Math.round((Date.now() - ARM.visto) / 1000) : null;
     const quando = idade == null ? "abra o armazém no jogo" : idade <= 2 ? "lido agora" : `lido há ${idade < 60 ? idade + " s" : Math.round(idade / 60) + " min"}`;
-    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt}</span></div>
+    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt} <button class="btn" id="armlimpar" title="Apaga a leitura e lê o armazém de novo">Limpar</button></span></div>
       <div class="arm-leg"><span class="v">✓ verde</span> = vender no mercado <span class="x">✕ vermelho</span> = vender no contato <span class="a">apagado</span> = não é roxo/dourado</div>`;
     if (!r) return h + `<div class="empty">Abra o armazém no jogo com o "Ouvir o jogo" ligado (compartilhando a janela do jogo). O radar lê os itens roxos e dourados que aparecem na tela.</div>`;
     const cel = Math.max(26, Math.min(86, Math.floor((larg - 4) / r.NC))), W = cel * r.NC, H = cel * r.NR;
@@ -1420,6 +1443,7 @@ const Visao = (() => {
       // tamanho do item conhecido: usa ele (o balão do jogo por cima pode ter aumentado a caixa)
       if (i) { const [a, b] = i.size; if (!(a === cols && b === rows) && !(a === rows && b === cols)) { if (a <= cols && b <= rows) { cols = a; rows = b; } else if (b <= cols && a <= rows) { cols = b; rows = a; } } }
       const st = `left:${it.i * cel}px;top:${it.j * cel}px;width:${cols * cel - 3}px;height:${rows * cel - 3}px`;
+      if (it.bobina) { fundo += `<div class="arm-it apag bob" style="${st}"><span class="nm">Bobina</span></div>`; continue; }
       if (!i) {
         if (it.lendo) ler++;
         // caixa grande demais (balão do jogo por cima juntou casas): desenha casa por casa
@@ -1451,6 +1475,7 @@ const Visao = (() => {
       for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
       doc.documentElement.classList.add("pip");
       doc.body.innerHTML = `<div id="armlista"></div>`;
+      doc.addEventListener("click", e => { if (e.target.closest && e.target.closest("#armlimpar")) limparArmazem(); });
       pipA.addEventListener("resize", () => desenharArmazem());
       pipA.addEventListener("pagehide", () => { pipA = null; });
       const tick = setInterval(() => { if (!pipA || pipA.closed) { clearInterval(tick); return; } desenharArmazem(); }, 2000);
@@ -1525,7 +1550,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {abrirArmazem, armazemHtml, get __ARM() { return ARM; }, set __pipA(v) { pipA = v; }, verArmazem, __recArm: recArm, __arm: acharArmazem, itemArmazem, __rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {abrirArmazem, limparArmazem, armazemHtml, get __ARM() { return ARM; }, set __pipA(v) { pipA = v; }, verArmazem, __recArm: recArm, __arm: acharArmazem, itemArmazem, __rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();
