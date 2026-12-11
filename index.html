@@ -2878,6 +2878,14 @@ const Visao = (() => {
       const tot = vt[0] + vt[1] + vt[2], cor = vt[1] >= tot * 0.35 && vt[1] > vt[2] ? 4 : vt[2] >= tot * 0.35 && vt[2] > vt[1] ? 5 : 0;
       itens.push({i: i0, j: j0, cols, rows, x, y, w, h, ret, cor, rot: C(i0, j0).rot, n: l.length});
     }
+    // item com nome num formato que não existe (ex.: Chave Universal 1x1 + metade do Álbum embaixo = 1x3):
+    // fica só a primeira linha com o nome; o resto vira pedaço sem nome (que se junta ao vizinho certo abaixo)
+    const TAMS = new Set(["3x3"]); for (const id in ITENS) { const it = ITENS[id]; if (it.rarity === 4 || it.rarity === 5) { TAMS.add(it.size[0] + "x" + it.size[1]); TAMS.add(it.size[1] + "x" + it.size[0]); } }
+    for (const a of [...itens]) {
+      if (!a.rot || !a.ret || a.rows < 2 || TAMS.has(a.cols + "x" + a.rows)) continue;
+      const resto = {...a, j: a.j + 1, rows: a.rows - 1, y: a.y + p, h: (a.rows - 1) * p, rot: false, n: a.cols * (a.rows - 1)};
+      a.rows = 1; a.h = p; a.n = a.cols; itens.push(resto);
+    }
     // pedaço sem nome (ex.: a dobra do Álbum de Selos parece uma linha): junta com o vizinho da esquerda ou de cima
     // da mesma cor, se os dois formarem um retângulo
     for (let mudou = true; mudou;) {
@@ -2902,7 +2910,7 @@ const Visao = (() => {
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
-  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const APELIDOS_ARM = {"sso": "SSD", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
   const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
   // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
   // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
@@ -2943,6 +2951,8 @@ const Visao = (() => {
     const pal = semAc(texto).split(" ").filter(Boolean); if (!pal.length) return null;
     // amostras do evento (Turva, Purificada, Ativa): o usuário não quer. A Amostra Biológica entra
     if (/^am(ostra)?$/.test(pal[0]) && !/^b/.test(pal[1] || "")) return null;
+    // Chave Universal (Chaveiro do Cartão de Acesso Universal) não é a Chave Hidráulica
+    if (pal[0] === "chave" && !/^h/.test(pal[1] || "")) return null;
     // Moeda Inverno não é a Moeda Comemorativa (preço ainda desconhecido)
     if (pal[0] === "moeda") { if (!/^c/.test(pal[1] || "")) return null; const mc = nomesArm().apel["moeda comemor"]; return mc && mc.rarity === cor ? mc : null; }
     if (cols > 3 || rows > 3 || !Object.values(ITENS).some(i => i.rarity === cor && ((i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols)))) ret = false;   // tamanho que não existe (balão do jogo por cima)
@@ -3214,7 +3224,7 @@ const Visao = (() => {
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
 
-  return {abrirArmazem, limparArmazem, armazemHtml, get __ARM() { return ARM; }, set __pipA(v) { pipA = v; }, verArmazem, __recArm: recArm, __arm: acharArmazem, itemArmazem, __rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
+  return {abrirArmazem, limparArmazem, armazemHtml, get __ARM() { return ARM; }, set __pipA(v) { pipA = v; }, verArmazem, __lb: linhaArm, __recArm: recArm, __arm: acharArmazem, itemArmazem, __rot: temRotulo, get ultimaPega() { return PEGAS.length ? PEGAS[PEGAS.length - 1].t : -1e9; }, __rz: () => ultRz, desfazer, visitaDe, ladoHtml, abrirVenda, limparVendas, desenharVenda, interpretarVenda, interpretarListagem, regioesListagem, itemPorNome, acharBotaoVenda, anotarVenda, anotarVisita, limparVisita, confirmar, apagarHistorico, historicoHtml, visitaHtml, melhor, painelHtml, htmlMapa, caixaEm, diagnostico, iniciar, parar, processar, caixaAtual, marcar, limpar, abrirFlutuante, desenhar, mapa, interpretar, carregarOcr, get worker() { return worker && worker2; }};
 })();
 function limparTudo() { S.ultimo = null; S.hist = []; Visao.limpar(); mostrar(); enviarCelular(); }
 $("flutuante").onclick = () => Visao.abrirFlutuante();
