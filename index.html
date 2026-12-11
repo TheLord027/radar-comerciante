@@ -2843,14 +2843,41 @@ const Visao = (() => {
     const rowOk = ys.map((y, j) => frac(lv.slice(c0, c1 + 1).map(l => l[j]).concat([c1 + 1 < xs.length ? lv[c1 + 1][j] : lvFim[j]])) >= 0.35);
     let j0 = ys.findIndex(y => y <= gr.sy && y + p > gr.sy); if (j0 < 0 || !rowOk[j0]) { j0 = rowOk.indexOf(true); if (j0 < 0) return null; }
     let r0 = j0, r1 = j0; while (r0 > 0 && rowOk[r0 - 1]) r0--; while (r1 < ys.length - 1 && rowOk[r1 + 1]) r1++;
-    const cy = ys.slice(r0, r1 + 1);
+    let cy = ys.slice(r0, r1 + 1);
     if (cy.length < 3) return null;
+    // outra parte do armazém ("Expandir Armazenamento" no meio): a grade continua depois da faixa do título,
+    // com outra fase. Entra depois de uma linha vazia (gap), para os itens ficarem em linhas inteiras
+    const linhaH = y => { let t = 0; for (const x of cx) t += linhaArm(g, x, y, x + p, y); return t / cx.length; };
+    const linhaOk = y => frac(cx.map(x => linhaArm(g, x, y, x, y + p)).concat([linhaArm(g, cx[cx.length - 1] + p, y, cx[cx.length - 1] + p, y + p)])) >= 0.35;
+    const outraParte = (y1, dir) => {
+      let bd = 0, bn = 0;
+      for (let d = Math.round(0.25 * p); d <= 0.9 * p; d++) {
+        const y = y1 + dir * d; let n = 0, k = 0;
+        for (; k < 3; k++) { const yy = y + dir * k * p; if (yy < H * 0.06 || yy > H - 3) break; n += linhaH(yy); }
+        if (k < 2) continue; n /= k;
+        if (n > bn) { bn = n; bd = d; }
+      }
+      if (bn < 0.5) return [];
+      const rs = [];
+      for (let y = y1 + dir * bd; ; y += dir * p) {
+        const top = dir > 0 ? y : y - p;
+        if (top < H * 0.06 || top + p > H - 2 || !linhaOk(top)) break;
+        rs.push(top);
+      }
+      return dir > 0 ? rs : rs.reverse();
+    };
+    const gaps = new Set();
+    const baixo = outraParte(cy[cy.length - 1] + p, 1);
+    if (baixo.length) { cy.push(cy[cy.length - 1] + p); gaps.add(cy.length - 1); cy = cy.concat(baixo); }
+    const cima = outraParte(cy[0], -1);
+    if (cima.length) { cy = cima.concat([cy[0] - p], cy); for (const k of [...gaps]) { gaps.delete(k); gaps.add(k + cima.length + 1); } gaps.add(cima.length); }
     const NC = cx.length, NR = cy.length, d = id.data;
     // casas: vazia (preta), com nome
     const cel = [];
     for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
       const x = cx[i], y = cy[j]; let esc = 0, n = 0;
       for (let ty = 0.15; ty <= 0.85; ty += 0.1) for (let tx = 0.15; tx <= 0.85; tx += 0.1) { const v = g.d[Math.round(y + ty * p) * W + Math.round(x + tx * p)]; n++; if (v < 12) esc++; }
+      if (gaps.has(j)) { cel.push({i, j, x, y, vazia: true, rot: false, gap: true}); continue; }
       cel.push({i, j, x, y, vazia: esc / n > 0.93, rot: temRotulo(id, x, y, p)});
     }
     const C = (i, j) => cel[j * NC + i];
@@ -2927,7 +2954,7 @@ const Visao = (() => {
     for (const a of itens) if (!a.morto && a.rot && a.cols === 3 && a.rows === 3 && a.ret) a.bobina = true;
     for (let k = itens.length - 1; k >= 0; k--) if (itens[k].morto) itens.splice(k, 1);
     itens.sort((a, b) => a.j - b.j || a.i - b.i);
-    return {p, x0: cx[0], y0: cy[0], NC, NR, itens, vazias: cel.filter(c => c.vazia).map(c => [c.i, c.j])};
+    return {p, x0: cx[0], y0: cy[0], NC, NR, itens, gaps: [...gaps], vazias: cel.filter(c => c.vazia && !c.gap).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
   const APELIDOS_ARM = {"sso": "SSD", "quad": "Gibi Space Boy", "borracha dura": "Borracha Rígida Resistente a Impacto", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "g phone": "Celular de Ouro", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
