@@ -2862,15 +2862,30 @@ const Visao = (() => {
     }
     // cor de uma casa (faixa de baixo, por dentro da borda): 1 roxo / 2 dourado / 0
     const corCel = c => { if (c.corC !== undefined) return c.corC; const vt = [0, 0, 0]; for (let t = 0.1; t < 0.9; t += 0.05) vt[corPx(d, (Math.round(c.y + 0.95 * p) * W + Math.round(c.x + t * p)) * 4)]++; return c.corC = vt[1] >= 10 ? 1 : vt[2] >= 10 ? 2 : 0; };
+    // casa que é continuação do nome da casa da esquerda (texto claro atravessando a divisa, mesma cor):
+    // item de 2 colunas, mesmo que a foto desenhe uma linha no meio (Osciloscópio, Cabo de dados)
+    const atravessa = c => { let n = 0; for (let ty = 0.05; ty <= 0.24; ty += 0.01) for (let tx = -0.05; tx <= 0.05; tx += 0.01) if (claroPx(c.x + tx * p, c.y + ty * p)) n++; return n; };
+    for (const c of cel) if (c.i > 0) { const e = C(c.i - 1, c.j); c.cont = !c.vazia && !e.vazia && e.rot && corCel(c) && corCel(c) === corCel(e) && atravessa(c) >= 40; }
     // junta casas vizinhas sem linha entre elas (a segunda não pode ter nome)
     const pai = cel.map((_, k) => k), raiz = k => { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
     for (let j = 0; j < NR; j++) for (let i = 0; i < NC; i++) {
       const a = C(i, j); if (a.vazia) continue;
-      if (i + 1 < NC) { const b = C(i + 1, j), lb = linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p); if (!b.vazia && (!b.rot || (b.rotFraco && (lb < 0.45 || (corCel(a) && corCel(a) === corCel(b))))) && lb < 0.6) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
-      if (j + 1 < NR) { const b = C(i, j + 1); if (!b.vazia && !b.rot && linhaArm(g, cx[i], cy[j + 1], cx[i] + p, cy[j + 1]) < 0.6) pai[raiz((j + 1) * NC + i)] = raiz(j * NC + i); }
+      if (i + 1 < NC) { const b = C(i + 1, j), lb = linhaArm(g, cx[i + 1], cy[j], cx[i + 1], cy[j] + p); if (b.cont || (!b.vazia && (!b.rot || (b.rotFraco && (lb < 0.45 || (corCel(a) && corCel(a) === corCel(b))))) && lb < 0.6)) pai[raiz(j * NC + i + 1)] = raiz(j * NC + i); }
+      if (j + 1 < NR) { const b = C(i, j + 1); if (!b.vazia && !b.rot && !b.cont && linhaArm(g, cx[i], cy[j + 1], cx[i] + p, cy[j + 1]) < 0.6) pai[raiz((j + 1) * NC + i)] = raiz(j * NC + i); }
     }
     const grupos = new Map();
     cel.forEach((c, k) => { if (c.vazia) return; const r = raiz(k); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(c); });
+    // a foto desenhou linha dentro do item (ventoinha da PSU): sobra um pedaço com nome no canto e o resto em L.
+    // Se o que falta no L for exatamente outro grupo da mesma área, é um item só
+    for (const [r, l] of [...grupos]) {
+      if (!grupos.has(r)) continue;
+      const i0 = Math.min(...l.map(c => c.i)), i1 = Math.max(...l.map(c => c.i)), j0 = Math.min(...l.map(c => c.j)), j1 = Math.max(...l.map(c => c.j));
+      if (l.length === (i1 - i0 + 1) * (j1 - j0 + 1)) continue;
+      const falta = []; for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!l.includes(C(i, j))) falta.push(C(i, j));
+      const r2 = falta[0].vazia ? -1 : raiz(falta[0].j * NC + falta[0].i), l2 = grupos.get(r2);
+      if (!l2 || l2.length !== falta.length || !falta.every(c => l2.includes(c))) continue;
+      l.push(...l2); grupos.delete(r2);
+    }
     const itens = [];
     for (const l of grupos.values()) {
       const i0 = Math.min(...l.map(c => c.i)), i1 = Math.max(...l.map(c => c.i)), j0 = Math.min(...l.map(c => c.j)), j1 = Math.max(...l.map(c => c.j));
