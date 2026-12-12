@@ -3008,7 +3008,7 @@ const Visao = (() => {
     // Moeda Inverno não é a Moeda Comemorativa (preço ainda desconhecido)
     if (pal[0] === "moeda") { if (!/^c/.test(pal[1] || "")) return null; const mc = nomesArm().apel["moeda comemor"]; return mc && mc.rarity === cor ? mc : null; }
     if (cols > 3 || rows > 3 || !Object.values(ITENS).some(i => i.rarity === cor && ((i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols)))) ret = false;   // tamanho que não existe (balão do jogo por cima)
-    const N = nomesArm(), cabe = i => !ret || (i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols);
+    const N = nomesArm(), cabe = i => ret ? (i.size[0] === cols && i.size[1] === rows) || (i.size[0] === rows && i.size[1] === cols) : (i.size[0] <= cols && i.size[1] <= rows) || (i.size[1] <= cols && i.size[0] <= rows);
     const cands = Object.values(ITENS).filter(i => i.rarity === cor && i.contactPrice && cabe(i));
     const avaliar = (k, solto) => {
       const q = pal.slice(0, k).join(" "), qs = q.replace(/ /g, ""); if (qs.length < 3) return null;
@@ -3020,7 +3020,7 @@ const Visao = (() => {
         if (sc > bs) { seg = bs; bs = sc; best = i; } else if (sc > seg) seg = sc;
       }
       // caixa com tamanho estranho (balão do jogo por cima, casas juntadas): só nome quase exato
-      return best && bs >= (ret ? 0.72 : 0.9) && bs - seg >= 0.06 ? best : null;
+      return best && bs >= (ret ? 0.72 : 0.8) && bs - seg >= 0.06 ? best : null;
     };
     let melhor = null;
     // o começo mais comprido do texto que ainda bate com segurança (o fim pode ser lixo da foto).
