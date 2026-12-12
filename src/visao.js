@@ -1323,7 +1323,7 @@ const Visao = (() => {
     return {p, x0: cx[0], y0: cy[0], NC, NR, itens, gaps: [...gaps], vazias: cel.filter(c => c.vazia && !c.gap).map(c => [c.i, c.j])};
   }
   // nome curto do armazém -> nome do item nos nossos dados (só os que não dá para deduzir do começo do nome)
-  const APELIDOS_ARM = {"sso": "SSD", "quad": "Gibi Space Boy", "borracha dura": "Borracha Rígida Resistente a Impacto", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "g phone": "Celular de Ouro", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
+  const APELIDOS_ARM = {"sso": "SSD", "almotolia": "Garrafa de Óleo", "conjunto de cha": "Jogo de Chá de Luxo", "conjunto de cha sofisticado": "Jogo de Chá de Luxo", "kit de ferram": "Jogo de Ferramentas", "macaco": "Macaco Hidráulico", "quad": "Gibi Space Boy", "borracha dura": "Borracha Rígida Resistente a Impacto", "documento secreto": "Pasta", "nivelador": "Nível", "relogio": "Relógio de Pulso", "testador": "Testador de Estanqueidade", "examin": "Testador Portátil", "examinador portatil": "Testador Portátil", "an capac": "Analisador de Capacitância", "lata combust": "Galão de Combustível Portátil", "bala de canhao": "Projétil de Canhão", "binoculos de longo alcance": "Binóculo Telêmetro", "moeda comemor": "Moeda Comemorativa", "cpu": "Processador", "g phone": "Celular de Ouro", "cpv": "Processador", "mod do pont laser": "Módulo de Apontador Laser", "oculos de armacao": "Óculos de Aro Dourado", "cart de jogo": "Cartucho de Jogo", "ram": "Memória RAM", "estab": "Gimbal (Estabilizador)", "cartao toland": "Cartão de Acesso Toland", "kit ferramentas": "Kit de Ferramentas Militar", "album de selo": "Álbum de Selos", "algodao abafador": "Algodão Abafador de Som", "mon estudio": "Monitor de Estúdio", "inj bloquead": "Injetor Bloqueador", "cart de jogo": "Cartucho de Jogo", "luz de preenchimento portatil": "Luz de Preenchimento Portátil", "radio portatil": "Transceptor Portátil", "telefone dourado": "Celular de Ouro", "laptop": "Notebook", "camera de video": "Filmadora", "console de jogos": "Console de Videogame", "minerio de diamante": "Diamante Bruto", "cubo de rubik dourado": "Cubo de Ouro"};
   const PARADAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o"]);
   // q (texto lido) contra n (nome do item): cada palavra lida tem que ser a palavra do nome, o começo dela
   // (abreviação: "Mon." = Monitor, "Cart." = Cartucho) ou quase igual (erro de leitura)
@@ -1483,6 +1483,9 @@ const Visao = (() => {
     if (B && B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4) {
       let bs = -1;
       for (let k = -r.NR; k <= B.NR; k++) {
+        // a barra "Expandir Armazenamento" (linha vazia gap) tem que cair no mesmo lugar nas duas leituras
+        const gB = new Set(B.gaps || []), gR = (r.gaps || []).map(g => g + k);
+        if (gR.some(g => g >= 0 && g < B.NR && !gB.has(g)) || [...gB].some(g => g >= k && g < k + r.NR && !gR.includes(g))) continue;
         let ok = 0, ruim = 0;
         for (const it of r.itens) {
           if (!it.rot || !it.cor || it.borda) continue;
@@ -1505,7 +1508,8 @@ const Visao = (() => {
     else if (s !== null) {
       ARM.s = s;
       // rolou acima do começo guardado: empurra o guardado para baixo
-      if (s < 0) { for (const b of B.itens) b.j -= s; B.NR -= s; s = 0; ARM.s = 0; }
+      if (s < 0) { for (const b of B.itens) b.j -= s; B.gaps = (B.gaps || []).map(g => g - s); B.NR -= s; s = 0; ARM.s = 0; }
+      B.gaps = [...new Set([...(B.gaps || []), ...(r.gaps || []).map(g => g + s)])];
       for (const it of r.itens) {
         it.j += s;
         const sob = B.itens.filter(b => cobre(b, it));
