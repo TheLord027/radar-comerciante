@@ -227,7 +227,7 @@ input{accent-color:#38c6f0}
 <div class="wrap">
 <header>
   <div class="logo"></div>
-  <div><h1>Radar <span>do Comerciante</span></h1><div class="tag">Arena Breakout: Infinite · descobre o item da carga pelo som</div></div>
+  <div><h1>Radar <span>do Comerciante</span></h1><div class="tag">Arena Breakout: Infinite · descobre o item da carga pelo som</div><div class="tag" id="visitas" title="Pessoas = navegadores diferentes que já abriram o site. Visitas = todas as vezes que o site foi aberto."></div></div>
 </header>
 
 <div class="grid">
@@ -3368,6 +3368,19 @@ $("testesom").onclick = e => { e.preventDefault(); bipVermelho(); };
 const mc = /#celular=([\w-]+)/.exec(location.hash);
 if (mc) modoCelular(mc[1]);
 else { desenharMapas(); desenharCaixas(); mostrar(); }
+
+// contador de visitas (só no site online): pessoa nova = primeira vez neste navegador; visita = cada abertura
+(async () => {
+  if (!/github\.io$/.test(location.hostname)) return;
+  const el = $("visitas"), base = "https://abacus.jasoncameron.dev", ns = "radar-comerciante-tl027";
+  try {
+    const nova = !localStorage.getItem("radar-visitante");
+    const v = await (await fetch(`${base}/hit/${ns}/visitas`)).json();
+    const p = await (await fetch(`${base}/${nova ? "hit" : "get"}/${ns}/pessoas`)).json();
+    if (nova) localStorage.setItem("radar-visitante", "1");
+    el.textContent = `👥 ${p.value} pessoas · ${v.value} visitas`;
+  } catch (e) { el.textContent = ""; }
+})();
 
 // para testes automáticos
 window.__radar = {Escuta, contextoEm, ensinarGravacao, permitidosDe, possiveis, analisarEvento, GRAVACOES, guardarGravacao, carregarModelos, Impressoes, get impressoes() { return impressoes; }, Comparador, Detector, espectro, SR, BUF_N, calcular, S, Visao, achou};
