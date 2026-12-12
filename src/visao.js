@@ -1192,7 +1192,7 @@ const Visao = (() => {
         for (const fx of [t.fx, t.fx + t.p]) for (const fy of [t.fy, t.fy + t.py]) { const n = nota(fx, fy); if (!melhor || n > melhor.n) melhor = {n, fx, fy}; }
         gr = {...t, p: P, py: P, fx: melhor.fx, fy: melhor.fy, grande: true}; gr.sx = W * sx; gr.sy = H * sy; break;
       }
-      if (t.p >= H * 0.045 && t.p <= H * 0.08) { gr = t; gr.sx = W * sx; gr.sy = H * sy; break; }
+      if (t.p >= H * 0.045 && t.p <= H * 0.08) { gr = t; gr.grande = t.p > H * 0.07; gr.sx = W * sx; gr.sy = H * sy; break; }
     }
     if (!gr) return null;
     const p = (gr.p + gr.py) / 2;
@@ -1374,7 +1374,7 @@ const Visao = (() => {
   function itemArmazem(texto, cor, cols, rows, ret) {
     const pal = semAc(texto).split(" ").filter(Boolean); if (!pal.length) return null;
     // amostras do evento (Turva, Purificada, Ativa): o usuário não quer. A Amostra Biológica entra
-    if (/^am(ostra)?$/.test(pal[0]) && !/^b/.test(pal[1] || "")) return null;
+    if (/^am/.test(pal[0]) && pal[0].length <= 9 && !/^b/.test(pal[1] || "")) return null;
     // G-Phone = Celular de Ouro (contato 50.949 confere), mas no armazém ocupa 1x2: não filtra pelo tamanho
     if (pal[0] === "g" && /^ph/.test(pal[1] || "")) { const gp = nomesArm().apel["g phone"]; return gp && gp.rarity === cor ? gp : null; }
     // Chave Universal (Chaveiro do Cartão de Acesso Universal) não é a Chave Hidráulica
@@ -1467,6 +1467,7 @@ const Visao = (() => {
   }
   function verArmazem(src, id, img, agora) {
     if (!pipA || pipA.closed || agora - ARM.t < 700) return;
+    if (ARM.fixo) { if (agora - ARM.t > 5000) { ARM.t = agora; desenharArmazem(); } return; }   // lista congelada pelo botão Fixar
     ARM.t = agora;
     const r = acharArmazem(id, img);
     if (!r || r.itens.filter(it => it.rot).length < 3) { desenharArmazem(); return; }
@@ -1489,6 +1490,15 @@ const Visao = (() => {
     const B = ARM.res;
     const cobre = (a, b) => a.i < b.i + b.cols && b.i < a.i + a.cols && a.j < b.j + b.rows && b.j < a.j + a.rows;
     let s = null, conflitos = 0;
+    // a primeira coluna pode aparecer ou sumir (borda da tela): alinha as colunas pela posição x
+    if (B) {
+      const dc = Math.round((r.x0 - B.x0) / r.p);
+      if (Math.abs(dc) <= 1 && Math.abs(r.x0 - B.x0 - dc * r.p) < r.p / 4) {
+        if (dc < 0) { for (const b of B.itens) { b.i -= dc; b.x -= dc * r.p; } B.x0 = r.x0; B.NC -= dc; }
+        else if (dc > 0) { for (const it of r.itens) { it.i += dc; it.x -= 0; } r.x0 = B.x0; r.NC += dc; }
+        B.NC = Math.max(B.NC, r.NC); r.NC = B.NC;
+      }
+    }
     if (B && B.NC === r.NC && Math.abs(B.x0 - r.x0) < r.p / 4) {
       let bs = -1;
       for (let k = -r.NR; k <= B.NR; k++) {
@@ -1558,8 +1568,8 @@ const Visao = (() => {
     const r = ARM.res;
     const datas = Object.values(DADOS.mercado || {}).map(v => v[1]).sort(), dt = datas.length ? datas[datas.length - 1].split("-").reverse().slice(0, 2).join("/") : "-";
     const idade = ARM.visto ? Math.round((Date.now() - ARM.visto) / 1000) : null;
-    const quando = idade == null ? "abra o armazém no jogo" : idade <= 2 ? "lido agora" : `lido há ${idade < 60 ? idade + " s" : Math.round(idade / 60) + " min"}`;
-    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt} <button class="btn" id="armlimpar" title="Apaga a leitura e lê o armazém de novo">Limpar</button></span></div>
+    const quando = ARM.fixo ? "lista fixada" : idade == null ? "abra o armazém no jogo" : idade <= 2 ? "lido agora" : `lido há ${idade < 60 ? idade + " s" : Math.round(idade / 60) + " min"}`;
+    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt} <button class="btn${ARM.fixo ? " arm-fixo" : ""}" id="armfixar" title="Congela a lista: o radar para de ler o armazém até você clicar de novo">${ARM.fixo ? "🔒 Fixado" : "Fixar"}</button> <button class="btn" id="armlimpar" title="Apaga a leitura e lê o armazém de novo">Limpar</button></span></div>
       <div class="arm-leg"><span class="v">✓ verde</span> = vender no mercado <span class="x">✕ vermelho</span> = vender no contato <span class="a">apagado</span> = não é roxo/dourado</div>`;
     if (!r) return h + `<div class="empty">Abra o armazém no jogo com o "Ouvir o jogo" ligado (compartilhando a janela do jogo). O radar lê os itens roxos e dourados que aparecem na tela.</div>`;
     const NRv = Math.max(1, ...r.itens.map(it => it.j + it.rows)), cel = Math.max(26, Math.min(86, Math.floor((larg - 4) / r.NC))), W = cel * r.NC, H = cel * NRv;
@@ -1602,7 +1612,7 @@ const Visao = (() => {
       for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
       doc.documentElement.classList.add("pip");
       doc.body.innerHTML = `<div id="armlista"></div>`;
-      doc.addEventListener("click", e => { if (e.target.closest && e.target.closest("#armlimpar")) limparArmazem(); });
+      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#armlimpar")) { ARM.fixo = false; limparArmazem(); } else if (e.target.closest("#armfixar")) { ARM.fixo = !ARM.fixo; desenharArmazem(); } });
       pipA.addEventListener("resize", () => desenharArmazem());
       pipA.addEventListener("pagehide", () => { pipA = null; });
       const tick = setInterval(() => { if (!pipA || pipA.closed) { clearInterval(tick); return; } desenharArmazem(); }, 2000);
