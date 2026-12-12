@@ -3100,8 +3100,9 @@ const Visao = (() => {
     for (const it of r.itens) {
       if (!it.cor || !it.rot || it.bobina) continue;
       it.sig = assinArm(id, it, r.p);
+      // leitura sem item: tenta de novo depois de uns segundos (até 4 vezes), o OCR às vezes erra uma letra
       const c = ARM.cache.get(it.sig);
-      if (c) { it.item = c.item; it.texto = c.texto; continue; }
+      if (c && (c.item || c.tent >= 4 || Date.now() - c.t < 3000)) { it.item = c.item; it.texto = c.texto; continue; }
       if (ARM.fila.some(f => f.sig === it.sig)) { it.lendo = true; continue; }
       const c1 = recArm(src, it, r.p), c2 = it.cols === 1 ? recArm(src, it, r.p, true) : null;
       if (c1) { ARM.fila.push({sig: it.sig, c1, c2, cor: it.cor, cols: it.cols, rows: it.rows, ret: it.ret}); it.lendo = true; }
@@ -3170,7 +3171,7 @@ const Visao = (() => {
         let t = (await worker2.recognize(f.c1.c)).data.text.trim().replace(/\s+/g, " ");
         let item = itemArmazem(t, f.cor, f.cols, f.rows, f.ret);
         if (!item && f.c2) { const t2 = (await worker2.recognize(f.c2.c)).data.text.trim().replace(/\s+/g, " "); item = itemArmazem(t2, f.cor, f.cols, f.rows, f.ret); if (item) t = t2; }
-        ARM.cache.set(f.sig, {item, texto: t}); ARM.lidos++;
+        ARM.cache.set(f.sig, {item, texto: t, t: Date.now(), tent: ((ARM.cache.get(f.sig) || {}).tent || 0) + 1}); ARM.lidos++;
         if (ARM.cache.size > 600) ARM.cache.delete(ARM.cache.keys().next().value);
         if (ARM.res) for (const it of ARM.res.itens) if (it.sig === f.sig) { it.item = item; it.texto = t; it.lendo = false; }
         desenharArmazem();
