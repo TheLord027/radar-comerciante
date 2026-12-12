@@ -293,11 +293,11 @@ input{accent-color:#38c6f0}
     <div class="muted" id="mapast">Clique em "Ouvir o jogo" e abra o Comerciante. O mapa aparece aqui e na janela flutuante.</div>
     <div id="mapa1"></div>
   </div>
-  <div class="card pc-only">
+  <div class="card pc-only" style="display:none">
     <div class="row"><h2>Resumo da visita</h2><span><span class="muted">fica até você limpar</span> <button class="btn" id="limparvis">Limpar resumo</button></span></div>
     <div id="visita1"><div class="empty">As cargas identificadas aparecem aqui, da que mais vale a pena para a que menos vale.</div></div>
   </div>
-  <div class="card pc-only">
+  <div class="card pc-only" style="display:none">
     <div class="row"><h2>Histórico de lucro</h2><button class="btn" id="apagarhist">Apagar histórico</button></div>
     <div id="hist1"></div>
   </div>
@@ -2818,12 +2818,20 @@ const Visao = (() => {
     let gr = null;
     for (const [sx, sy] of [[0.75, 0.55], [0.68, 0.55], [0.82, 0.45], [0.75, 0.3]]) {
       const t = Grade.gradePerto(g, Math.round(W * sx), Math.round(H * sy));
-      if (t && t.p >= H * 0.045 && t.p <= H * 0.08 && Math.abs(t.py - t.p) < 2 && t.nota >= 10) { gr = t; gr.sx = W * sx; gr.sy = H * sy; break; }
+      if (!t || Math.abs(t.py - t.p) >= 2 || t.nota < 10) continue;
+      // interface do jogo maior (casa ~85 px em 1080): a grade achada pode ser meia casa; testa o dobro nas duas fases
+      if (t.p < H * 0.045 && t.p * 2 >= H * 0.06 && t.p * 2 <= H * 0.11) {
+        const P = t.p * 2, nota = (fx, fy) => { let n = 0; for (let k = 0; k < 4; k++) for (let m = 0; m < 4; m++) { const x = fx + k * P, y = fy + m * P; if (x + P < W && y + P < H) n += linhaArm(g, x, y, x, y + P) + linhaArm(g, x, y, x + P, y); } return n; };
+        let melhor = null;
+        for (const fx of [t.fx, t.fx + t.p]) for (const fy of [t.fy, t.fy + t.py]) { const n = nota(fx, fy); if (!melhor || n > melhor.n) melhor = {n, fx, fy}; }
+        gr = {...t, p: P, py: P, fx: melhor.fx, fy: melhor.fy, grande: true}; gr.sx = W * sx; gr.sy = H * sy; break;
+      }
+      if (t.p >= H * 0.045 && t.p <= H * 0.08) { gr = t; gr.sx = W * sx; gr.sy = H * sy; break; }
     }
     if (!gr) return null;
     const p = (gr.p + gr.py) / 2;
     const xs = [], ys = [];
-    for (let x = gr.fx - Math.floor((gr.fx - W * 0.45) / p) * p; x + p <= W - 2; x += p) xs.push(x);
+    for (let x = gr.fx - Math.floor((gr.fx - W * (gr.grande ? 0.4 : 0.45)) / p) * p; x + p <= W - 2; x += p) xs.push(x);
     for (let y = gr.fy - Math.floor((gr.fy - H * 0.06) / p) * p; y + p <= H - 2; y += p) ys.push(y);
     if (xs.length < 4 || ys.length < 4) return null;
     // colunas e linhas do armazém: as duas bordas com linha na maioria das casas
