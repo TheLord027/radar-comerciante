@@ -301,6 +301,10 @@ class Mapa {
         // carga colorida que antes foi lida como vários pedaços: troca os pedaços pela carga inteira
         const dentro = this.caixas.filter(c => sobrepoe(c, a.x, ym, a.w, a.h));
         const mesma = dentro.length === 1 && Math.abs(dentro[0].x - a.x) <= 4 && Math.abs(dentro[0].y - ym) <= 4 && dentro[0].cols === a.cols && dentro[0].rows === a.rows;
+        // pedaço de uma carga da mesma cor já guardada (balão do jogo em cima da carga revelada esconde parte dela):
+        // não é arrasto, fica a guardada
+        const parte = a.cor && a.semRot && dentro.some(c => (c.corN || c.cor) === a.cor && !(c.cols === a.cols && c.rows === a.rows) && c.cols * c.rows >= a.cols * a.rows);
+        if (parte) continue;
         if (dentro.length && !mesma) {
           // se não couber nas guardadas, a carga colorida foi ARRASTADA para cá (o jogo deixa mudar a carga de lugar):
           // apaga o que estava aqui e traz o que já se sabia dela (item, foto) do lugar antigo
@@ -315,6 +319,20 @@ class Mapa {
             this.caixas.push(c); novas.push(c); this.versao++;
             continue;
           }
+        }
+      }
+      if (a.inteira) {
+        // carga colorida inteira que antes foi guardada em pedaços (a foto do item desenhou linha no meio)
+        const dentro = this.caixas.filter(c => sobrepoe(c, a.x, ym, a.w, a.h));
+        const tudoDentro = dentro.length && dentro.every(c => c.x >= a.x - 4 && c.y >= ym - 4 && c.x + c.w <= a.x + a.w + 4 && c.y + c.h <= ym + a.h + 4);
+        const mesma = dentro.length === 1 && dentro[0].cols === a.cols && dentro[0].rows === a.rows;
+        if (tudoDentro && !mesma) {
+          const base = dentro.find(c => c.itens) || dentro.find(c => c.tipo) || {};
+          this.caixas = this.caixas.filter(c => !dentro.includes(c));
+          if (dentro.includes(this.ultima)) this.ultima = null;
+          const c = {tipo: null, preco: null, itens: null, tent: 0, ...base, x: a.x, y: ym, w: a.w, h: a.h, cols: a.cols, rows: a.rows, cor: a.inteira};
+          this.caixas.push(c); novas.push(c);
+          continue;
         }
       }
       if (this.caixas.some(c => sobrepoe(c, a.x, ym, a.w, a.h))) continue;

@@ -308,6 +308,13 @@ const Visao = (() => {
     if (topo / nt > 0.15) return false;
     return n > 20 && inicio >= 1 && antes === 0 && claro / n >= 0.05 && trocas >= 6;
   }
+  function inteiraFirme(c, c0, agora) {
+    if (!c0 || c.cols * c.rows < 2) return c;
+    const k = `i${c.x},${c.y},${c.cols}x${c.rows}`, v = corVista.get(k);
+    const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
+    corVista.set(k, {n: v && agora - v.t < 1500 ? v.n : 1, t: agora});
+    return firme ? {...c, inteira: c0} : c;
+  }
   function porRotulo(id, pecas, extra, c0, p, out, agora) {
     const cel = new Map(), chave = (x, y) => Math.round(x / (p / 2)) + "," + Math.round(y / (p / 2));
     pecas.forEach((c, i) => { for (let a = 0; a < c.cols; a++) for (let b = 0; b < c.rows; b++) { const x = c.x + a * p, y = c.y + b * p; cel.set(chave(x, y), {x, y, peca: i}); } });
@@ -343,7 +350,7 @@ const Visao = (() => {
     pecas.forEach((c, i) => { if (!cobertas.has(i)) out.push(c); });
     for (const c of cargas) {
       const ps = c.pecas.map(i => pecas[i]);
-      if (ps.length === 1 && ps[0].cols === c.cols && ps[0].rows === c.rows) { out.push(ps[0]); continue; }
+      if (ps.length === 1 && ps[0].cols === c.cols && ps[0].rows === c.rows) { out.push(inteiraFirme(ps[0], c0, agora)); continue; }
       if (!ps.length) continue;
       const m = {x: Math.round(c.x), y: Math.round(c.y), w: Math.round(c.cols * p), h: Math.round(c.rows * p), cols: c.cols, rows: c.rows, mesclada: true, cor: c0};
       const k = `${m.x},${m.y},${m.cols}x${m.rows}`, v = corVista.get(k);
@@ -419,7 +426,12 @@ const Visao = (() => {
           }
         }
       }
-      if (g.length + extra.length < 2) { out.push(cs[g[0]]); continue; }
+      if (g.length + extra.length < 2) {
+        // carga colorida achada inteira pela grade: se ficar firme (3 leituras), troca os pedaços guardados antes
+        const c = cs[g[0]]; let so1 = temRotulo(id, c.x, c.y, p);
+        for (let a = 0; a < c.cols && so1; a++) for (let b = 0; b < c.rows && so1; b++) if ((a || b) && temRotulo(id, c.x + a * p, c.y + b * p, p)) so1 = false;
+        out.push(so1 ? inteiraFirme(c, c0, agora) : c); continue;
+      }
       // cada carga tem o NOME escrito só na casa de cima à esquerda. Com isso dá para separar cargas coloridas
       // encostadas (duas roxas 2x2 lado a lado viravam 1x2 + 3x2) e não puxar uma carga cinza vizinha para dentro
       if (porRotulo(id, g.map(i => cs[i]), extra, c0, p, out, agora)) continue;
@@ -442,7 +454,7 @@ const Visao = (() => {
           }
         }
         const bx = caixa(cur), pecas = cur.filter(c => c.peca);
-        const m = {x: bx.x, y: bx.y, w: bx.w, h: bx.h, cols: bx.cols, rows: bx.rows, mesclada: true, cor: c0};
+        const m = {x: bx.x, y: bx.y, w: bx.w, h: bx.h, cols: bx.cols, rows: bx.rows, mesclada: true, cor: c0, semRot: !temRotulo(id, bx.x, bx.y, p)};
         if (cur.length < 2 || !Grade.tamOk(m) || !pecas.length) { pecas.forEach(c => { const o = {...c}; delete o.peca; out.push(o); }); continue; }
         const k = `${m.x},${m.y},${m.cols}x${m.rows}`, v = corVista.get(k);
         const firme = v && agora - v.t < 1500 && (v.n = v.n + 1) >= 3;
