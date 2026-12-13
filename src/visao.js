@@ -1534,7 +1534,7 @@ const Visao = (() => {
         const sob = B.itens.filter(b => cobre(b, it));
         if (it.item || it.bobina || it.lendo) {
           // o guardado vale, a não ser que tenha sido lido cortado na beira da tela e agora está inteiro
-          if (sob.some(b => (b.item || b.bobina || b.lendo) && !(b.borda && !it.borda))) continue;
+          if (sob.some(b => (b.item || b.bobina || b.lendo) && !(b.borda && !it.borda) && !(frouxo(b) && !frouxo(it) && it.item))) continue;
           for (const b of sob) B.itens.splice(B.itens.indexOf(b), 1);
           B.itens.push(it);
         } else if (!sob.length) B.itens.push(it);
@@ -1543,6 +1543,11 @@ const Visao = (() => {
     }
     lerFilaArm();
     desenharArmazem();
+  }
+  // item guardado numa caixa do tamanho errado (balão do jogo por cima juntou casas): uma leitura boa depois troca
+  function frouxo(b) {
+    if (!b.item) return false; const I = typeof b.item === "object" ? b.item : ITENS[b.item]; if (!I || !I.size) return false;
+    return !((I.size[0] === b.cols && I.size[1] === b.rows) || (I.size[1] === b.cols && I.size[0] === b.rows));
   }
   function limparArmazem() { ARM.res = null; ARM.cache.clear(); ARM.fila = []; ARM.visto = 0; ARM.t = 0; desenharArmazem(); }
   async function lerFilaArm() {
