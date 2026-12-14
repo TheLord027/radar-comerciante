@@ -180,7 +180,10 @@ class Escuta {
       // chuva/barulho no jogo: o som do item chega com menos picos (nota baixa), mas ainda muito na frente do 2º.
       // Vale se muitos votos, bem mais que o 2º, e repetir em duas comparações seguidas
       const fraco = !!a && a.votos >= (minV === 8 ? 10 : 12) && a.nota >= S.rigorFp * 0.4 && a.votos >= Math.max(1, b.votos) * 5 && a.nota >= b.nota * 1.4;
-      return {fp, a, b, forte, baixo, fraco};
+      // som bem forte (nota alta, muitos votos), mas um 2º som "largo" chega perto (ex.: som 10 nota 49 x som 17 nota 34):
+      // vale se repetir em duas comparações seguidas
+      const claro = !!a && a.nota >= S.rigorFp * 2.5 && a.votos >= 30 && a.nota >= b.nota * 1.2;
+      return {fp, a, b, forte, baixo, fraco, claro};
     };
     const t0 = performance.now(), votos = impressoes.votar(janela);
     let v = avaliar(impressoes.melhores(votos, perm), perm ? 8 : 12);
@@ -188,6 +191,11 @@ class Escuta {
     // Compara com todos os sons, com a regra mais rígida, para não perder um som claro por causa disso.
     if (perm && !v.forte && !v.baixo) { const v2 = avaliar(impressoes.melhores(votos, null), 12); if (v2.forte || v2.baixo) v = v2; }
     PASSOS.ms = (PASSOS.ms || 0) * 0.9 + (performance.now() - t0) * 0.1;
+    if (!v.forte && !v.baixo && v.claro) {
+      const ant = this.claroAnt;
+      this.claroAnt = {sid: v.a.sid, t: agora};
+      if (ant && ant.sid === v.a.sid && agora - ant.t < 0.4) v.baixo = true;
+    } else if (!v.claro) this.claroAnt = null;
     if (!v.forte && !v.baixo && v.fraco) {
       const ant = this.fracoAnt;
       this.fracoAnt = {sid: v.a.sid, t: agora};
