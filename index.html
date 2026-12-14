@@ -3059,6 +3059,10 @@ const Visao = (() => {
     if (/^am/.test(pal[0]) && pal[0].length <= 9 && !/^b/.test(pal[1] || "")) return null;
     // G-Phone = Celular de Ouro (contato 50.949 confere), mas no armazém ocupa 1x2: não filtra pelo tamanho
     if (pal[0] === "g" && /^ph/.test(pal[1] || "")) { const gp = nomesArm().apel["g phone"]; return gp && gp.rarity === cor ? gp : null; }
+    // Anel de Diamante: no armazém o fundo é roxo (nos dados é dourado) -> não filtra pela cor
+    if (/^an[ei]l?$/.test(pal[0]) && /^d/.test(pal[pal[1] === "de" ? 2 : 1] || "")) return nomesArm().porPt[semAc("Anel de Diamante")] || null;
+    // Tanque de Propano (= Botijão de Propano, contato 12.360 confere): no armazém ocupa 1x2, nos dados 2x2
+    if (pal[0] === "tanque" && /^p/.test(pal[pal[1] === "de" ? 2 : 1] || "")) { const bp = nomesArm().porPt[semAc("Botijão de Propano")]; return bp && bp.rarity === cor ? bp : null; }
     // Chave Universal (Chaveiro do Cartão de Acesso Universal) não é a Chave Hidráulica
     if (pal[0] === "chave" && !/^h/.test(pal[1] || "")) return null;
     // Moeda Inverno não é a Moeda Comemorativa (preço ainda desconhecido)
