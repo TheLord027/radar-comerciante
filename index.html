@@ -3116,7 +3116,7 @@ const Visao = (() => {
     const ganho = pm.m - i.contactPrice;
     return {onde: ganho >= (VENDA_LIM[i.rarity] || 1e12) ? "MERCADO" : "CONTATO", ganho, pm};
   }
-  const ARM = {res: null, t: 0, visto: 0, cache: new Map(), fila: [], ocup: false, lidos: 0};
+  const ARM = {diag: [], fotos: [], res: null, t: 0, visto: 0, cache: new Map(), fila: [], ocup: false, lidos: 0};
   let pipA = null;
   // assinatura do nome (blocos claros/escuros): o mesmo item lido de novo não precisa de outra leitura
   function assinArm(id, it, p) {
@@ -3190,7 +3190,14 @@ const Visao = (() => {
       }
     }
     ARM.mudou = B && (s === null || conflitos >= 3) ? (ARM.mudou || 0) + 1 : 0;
-    if (!B || ARM.mudou >= 2) { ARM.res = r; ARM.mudou = 0; ARM.s = 0; }
+    // registro para o Diagnóstico: por que a leitura não juntou com a guardada
+    if (B && ARM.mudou) {
+      ARM.diag.push(`${new Date().toTimeString().slice(0, 8)} ${s === null ? "sem rolagem achada" : conflitos + " conflitos"} (${ARM.mudou}x) · nova ${r.NC}x${r.NR} p${r.p.toFixed(1)} x0 ${Math.round(r.x0)} y0 ${Math.round(r.y0)} rot ${r.itens.filter(i => i.rot && i.cor).length} · guardada ${B.NC}x${B.NR} x0 ${Math.round(B.x0)} · quadro ${img.w}x${img.h}`);
+      if (ARM.diag.length > 60) ARM.diag.shift();
+      if (src && src.toBlob && ARM.fotos.length < 6) src.toBlob(b => { if (b) { ARM.fotos.push(b); } }, "image/jpeg", 0.9);
+    }
+    // só troca tudo depois de 4 leituras seguidas (~3 s) diferentes: rolagem, balão ou um quadro ruim não apagam a lista
+    if (!B || ARM.mudou >= 4) { if (B) ARM.diag.push(`${new Date().toTimeString().slice(0, 8)} LISTA TROCADA pela leitura nova`); ARM.res = r; ARM.mudou = 0; ARM.s = 0; }
     else if (s !== null) {
       ARM.s = s;
       // rolou acima do começo guardado: empurra o guardado para baixo
@@ -3241,7 +3248,7 @@ const Visao = (() => {
     const datas = Object.values(DADOS.mercado || {}).map(v => v[1]).sort(), dt = datas.length ? datas[datas.length - 1].split("-").reverse().slice(0, 2).join("/") : "-";
     const idade = ARM.visto ? Math.round((Date.now() - ARM.visto) / 1000) : null;
     const quando = ARM.fixo ? "lista fixada" : idade == null ? "abra o armazém no jogo" : idade <= 2 ? "lido agora" : `lido há ${idade < 60 ? idade + " s" : Math.round(idade / 60) + " min"}`;
-    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt} <button class="btn${ARM.fixo ? " arm-fixo" : ""}" id="armfixar" title="Congela a lista: o radar para de ler o armazém até você clicar de novo">${ARM.fixo ? "🔒 Fixado" : "Fixar"}</button> <button class="btn" id="armlimpar" title="Apaga a leitura e lê o armazém de novo">Limpar</button></span></div>
+    let h = `<div class="arm-top"><b>ARMAZÉM</b><span>${quando} · preços do mercado de ${dt} <button class="btn${ARM.fixo ? " arm-fixo" : ""}" id="armfixar" title="Congela a lista: o radar para de ler o armazém até você clicar de novo">${ARM.fixo ? "🔒 Fixado" : "Fixar"}</button> <button class="btn" id="armdiag" title="Salva o quadro e o registro para eu ver o erro">Diagnóstico</button> <button class="btn" id="armlimpar" title="Apaga a leitura e lê o armazém de novo">Limpar</button></span></div>
       <div class="arm-leg"><span class="v">✓ verde</span> = vender no mercado <span class="x">✕ vermelho</span> = vender no contato <span class="a">apagado</span> = não é roxo/dourado</div>`;
     if (!r) return h + `<div class="empty">Abra o armazém no jogo com o "Ouvir o jogo" ligado (compartilhando a janela do jogo). O radar lê os itens roxos e dourados que aparecem na tela.</div>`;
     const NRv = Math.max(1, ...r.itens.map(it => it.j + it.rows)), cel = Math.max(26, Math.min(86, Math.floor((larg - 4) / r.NC))), W = cel * r.NC, H = cel * NRv;
@@ -3284,7 +3291,7 @@ const Visao = (() => {
       for (const st of document.querySelectorAll("style")) doc.head.appendChild(st.cloneNode(true));
       doc.documentElement.classList.add("pip");
       doc.body.innerHTML = `<div id="armlista"></div>`;
-      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#armlimpar")) { ARM.fixo = false; limparArmazem(); } else if (e.target.closest("#armfixar")) { ARM.fixo = !ARM.fixo; desenharArmazem(); } });
+      doc.addEventListener("click", e => { if (!e.target.closest) return; if (e.target.closest("#armdiag")) { diagnostico(); return; } if (e.target.closest("#armlimpar")) { ARM.fixo = false; limparArmazem(); } else if (e.target.closest("#armfixar")) { ARM.fixo = !ARM.fixo; desenharArmazem(); } });
       pipA.addEventListener("resize", () => desenharArmazem());
       pipA.addEventListener("pagehide", () => { pipA = null; });
       const tick = setInterval(() => { if (!pipA || pipA.closed) { clearInterval(tick); return; } desenharArmazem(); }, 2000);
@@ -3352,9 +3359,11 @@ const Visao = (() => {
       `escuta: ${PASSOS.n} comparações em ${Math.round((performance.now() - PASSOS.t0) / 1000)} s (${Math.round(PASSOS.ms || 0)} ms cada) · aba ${document.visibilityState} · rigor ${S.rigorFp}`,
       `venda: botão achado ${VDIAG.botao}x · leituras ${VDIAG.ocr} · lidas ${VDIAG.lidas} · sem OCR ${VDIAG.semOcr || 0} · último texto: ${VDIAG.texto}`,
       "sons que quase bateram (não reconhecidos):", ...QUASE.slice(-40),
+      "armazém (leituras que não juntaram):", ...ARM.diag,
       "", ...DIARIO].join("\n");
     salvarArquivo(`diagnostico_${hh}.txt`, new Blob([txt + "\n\nERROS:\n" + LOG_ERROS.join("\n")], {type: "text/plain"}));
     if (cv && cv.width) cv.toBlob(b => b && salvarArquivo(`diagnostico_${hh}.png`, b), "image/png");
+    ARM.fotos.forEach((b, k) => salvarArquivo(`diagnostico_${hh}_armazem${k + 1}.jpg`, b)); ARM.fotos = [];
     const w = typeof AUDIO !== "undefined" && AUDIO.wav(); if (w) salvarArquivo(`diagnostico_${hh}_audio.wav`, w);
     if (PASTA) setStatus(`Diagnóstico salvo na pasta ${PASTA.name}.`);
   }
