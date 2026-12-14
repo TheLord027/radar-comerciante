@@ -2860,6 +2860,21 @@ const Visao = (() => {
       if (t.p >= H * 0.045 && t.p <= H * 0.08) { gr = t; gr.grande = t.p > H * 0.07; gr.sx = W * sx; gr.sy = H * sy; break; }
     }
     if (!gr) return null;
+    const FASE_K = (typeof window !== 'undefined' && window.FASE_K) || 1.1;
+    // acerta a fase da grade (a grade achada pode vir deslocada um pedaço de casa quando a captura é reduzida,
+    // ex.: jogo 2560x1440 lido em 1080): testa deslocamentos e fica com o que tem mais linhas e nomes no lugar
+    {
+      const P = (gr.p + gr.py) / 2, sx = gr.sx || W * 0.75, sy = gr.sy || H * 0.55;
+      const bx = gr.fx + Math.floor((sx - gr.fx) / P) * P, by = gr.fy + Math.floor((sy - gr.fy) / P) * P;
+      const nota = (ox, oy, eixo) => { let n = 0; for (let k = -3; k < 4; k++) for (let m = -3; m < 4; m++) { const x = bx + ox + k * P, y = by + oy + m * P; if (x >= W * 0.4 && y >= H * 0.03 && x + P < W && y + P < H) n += (eixo !== 'y' ? linhaArm(g, x, y, x, y + P) : 0) + (eixo !== 'x' ? linhaArm(g, x, y, x + P, y) : 0) + (temRotulo(id, x, y, P) ? 1.5 : 0); } return n; };
+      const passo = 1;
+      let oy = 0, best = nota(0, 0, 'y'); const nota0 = best;
+      for (let d = -Math.floor(P / 2) + passo; d < P / 2; d += passo) { const n = nota(0, d, 'y'); if (n > best && n > nota0 * FASE_K) { best = n; oy = d; } }
+      let ox = 0, bestx = nota(0, oy, 'x'); const notax0 = bestx;
+      for (let d = -Math.floor(P / 2) + passo; d < P / 2; d += passo) { const n = nota(d, oy, 'x'); if (n > bestx && n > notax0 * FASE_K) { bestx = n; ox = d; } }
+      // só mexe quando o deslocamento é de verdade (1-2 px é ruído da linha)
+      if (Math.abs(ox) >= 3) gr.fx += ox; if (Math.abs(oy) >= 3) gr.fy += oy;
+    }
     const p = (gr.p + gr.py) / 2;
     const xs = [], ys = [];
     for (let x = gr.fx - Math.floor((gr.fx - W * (gr.grande ? 0.4 : 0.45)) / p) * p; x + p <= W - 2; x += p) xs.push(x);
