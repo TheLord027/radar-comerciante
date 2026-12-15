@@ -1336,13 +1336,14 @@ const Visao = (() => {
     }
     // nome que atravessa a divisa entre duas peças com nome, mesma cor e mesma altura (foto da maleta aberta do
     // KT Feromônio desenha uma linha no meio): é um item só, se o tamanho junto existir
-    for (const a of itens) {
+    const juntarNome = () => { for (const a of itens) {
       if (a.morto || !a.rot || !a.ret || !a.cor) continue;
       const b = itens.find(o => !o.morto && o !== a && o.rot && o.ret && o.cor === a.cor && o.i === a.i + a.cols && o.j === a.j && o.rows === a.rows);
       const cb = b && C(b.i, b.j), at = cb ? atravessa(cb) : 0;
       if (!b || !TAMS.has((a.cols + b.cols) + "x" + a.rows) || (at < 40 && !(cb.rotFraco && at >= 25))) continue;
       a.cols += b.cols; a.w = a.cols * p; a.n += b.n; b.morto = true;
-    }
+    } };
+    juntarNome();
     // pedaço sem nome (ex.: a dobra do Álbum de Selos parece uma linha): junta com o vizinho da esquerda ou de cima
     // da mesma cor, se os dois formarem um retângulo
     for (let mudou = true; mudou;) {
@@ -1360,6 +1361,7 @@ const Visao = (() => {
         if (dono) { dono.n += a.n; dono.ret = dono.n === dono.cols * dono.rows; a.morto = true; mudou = true; }
       }
     }
+    juntarNome();   // de novo: as peças podem ter ficado inteiras só depois de juntar os pedaços sem nome
     // 3x3 = Bobina (o único item de 9 casas; não é do comerciante)
     for (const a of itens) if (!a.morto && a.rot && a.cols === 3 && a.rows === 3 && a.ret) a.bobina = true;
     for (let k = itens.length - 1; k >= 0; k--) if (itens[k].morto) itens.splice(k, 1);
