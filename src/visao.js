@@ -1334,6 +1334,14 @@ const Visao = (() => {
       const resto = {...a, j: a.j + 1, rows: a.rows - 1, y: a.y + p, h: (a.rows - 1) * p, rot: false, n: a.cols * (a.rows - 1)};
       a.rows = 1; a.h = p; a.n = a.cols; itens.push(resto);
     }
+    // nome que atravessa a divisa entre duas peças com nome, mesma cor e mesma altura (foto da maleta aberta do
+    // KT Feromônio desenha uma linha no meio): é um item só, se o tamanho junto existir
+    for (const a of itens) {
+      if (a.morto || !a.rot || !a.ret || !a.cor) continue;
+      const b = itens.find(o => !o.morto && o !== a && o.rot && o.ret && o.cor === a.cor && o.i === a.i + a.cols && o.j === a.j && o.rows === a.rows);
+      if (!b || !TAMS.has((a.cols + b.cols) + "x" + a.rows) || atravessa(C(b.i, b.j)) < 40) continue;
+      a.cols += b.cols; a.w = a.cols * p; a.n += b.n; b.morto = true;
+    }
     // pedaço sem nome (ex.: a dobra do Álbum de Selos parece uma linha): junta com o vizinho da esquerda ou de cima
     // da mesma cor, se os dois formarem um retângulo
     for (let mudou = true; mudou;) {
